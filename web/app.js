@@ -15,7 +15,7 @@
   const DEFAULT_PREFS = {
     mode: "touch",          // "touch" | "buttons"
     swipeDist: 16,          // px (effortless instant Medium/Dex swipe detection)
-    heavyMs: 115,           // ms stationary hold before Heavy Charge activates
+    heavyMs: 180,           // ms stationary hold before Heavy Charge activates (never locks out normal swipes)
     tapMs: 34,              // ms pulse sent to BlueStacks
     instantParry: true,     // 0ms Block on left touchstart for razor-sharp Parry timing
     fastAttack: false,      // Default OFF so Right-Zone swipes are 100% effortless and never blocked
@@ -81,7 +81,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v6");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v7");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -89,7 +89,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v6", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v7", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -518,7 +518,8 @@
     const dy = clientY - ref.y;
 
     // Horizontal swipe on Left Zone (works both from rest AND directly out of Hold Block!)
-    if (Math.abs(dx) >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
+    // No dy angle cap since MCOC has zero vertical swipe actions — handles steep thumb arcs cleanly.
+    if (Math.abs(dx) >= prefs.swipeDist) {
       const isLeftSwipe = dx < 0;
       const action = isLeftSwipe ? "dex" : "medium";
       const stateClass = isLeftSwipe ? "state-dex" : "state-medium";
@@ -651,6 +652,7 @@
     startY: 0,
     lastX: 0,
     lastY: 0,
+    trail: [],
     isHoldingRight: false,   // fastAttack mode: J is currently held down (Light if released soon, Heavy if held)
     holdStartedAt: 0,
     isHeavy: false,          // true once Heavy visual/state engaged
@@ -682,6 +684,7 @@
     }
     rightTouch.isHeavy = false;
     rightTouch.id = null;
+    rightTouch.trail = [];
     rightTouch.swiped = false;
     positionRing(ringRight, padRight, 0, 0, false);
     clearZoneVisual(padRight, labelRight);
@@ -751,6 +754,7 @@
 
   function startRightInput(id, clientX, clientY) {
     if (rightTouch.id !== null) return;
+    const now = performance.now();
     // If previous ultra-fast Light tap is still in its 32ms min-hold window, release it cleanly right away
     if (rightTouch.minReleaseTimer) {
       clearTimeout(rightTouch.minReleaseTimer);
@@ -766,6 +770,7 @@
     rightTouch.startY = clientY;
     rightTouch.lastX = clientX;
     rightTouch.lastY = clientY;
+    rightTouch.trail = [{ x: clientX, y: clientY, t: now }];
     rightTouch.swiped = false;
     rightTouch.isHeavy = false;
     rightTouch.isHoldingRight = false;
@@ -811,14 +816,21 @@
     positionRing(ringRight, padRight, clientX, clientY, true, rightTouch.isHeavy);
     if (rightTouch.swiped || rightTouch.isHeavy) return;
 
-    const dx = clientX - rightTouch.startX;
-    const dy = clientY - rightTouch.startY;
+    const now = performance.now();
+    // Exact same 180ms rolling trail as Left Zone so landing + thumb roll + flicking left ALWAYS triggers!
+    while (rightTouch.trail.length > 1 && now - rightTouch.trail[0].t > 180) {
+      rightTouch.trail.shift();
+    }
+    const ref = rightTouch.trail[0] || { x: rightTouch.startX, y: rightTouch.startY };
+    rightTouch.trail.push({ x: clientX, y: clientY, t: now });
+
+    const dx = clientX - ref.x;
     const blockActive = leftTouch.isBlocking || (leftTouch.id !== null && !leftTouch.swiped);
     // Hair-trigger 14px swipe when Left thumb is holding Block!
     const threshold = blockActive ? Math.min(prefs.swipeDist, 14) : prefs.swipeDist;
 
-    // Horizontal swipe on Right Zone: Swipe Right -> Medium/Dash, Swipe Left -> Dex/Dash Back
-    if (Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(dy) * 0.5) {
+    // Horizontal swipe on Right Zone: NO dy angle cap so inward right-thumb Swipe Back arcs trigger effortlessly!
+    if (Math.abs(dx) >= threshold) {
       const isLeftSwipe = dx < 0;
       const action = isLeftSwipe ? "dex" : "medium";
       const stateClass = isLeftSwipe ? "state-dex" : "state-medium";
@@ -841,14 +853,14 @@
       }
 
       // Single atomic packet: release Block -> 3ms -> fire Dex/Medium -> auto-resume Block if Left thumb stays down!
-      const resumeDelay = isLeftSwipe ? 70 : 110;
+      const resumeDelay = isLeftSwipe ? 85 : 115;
       sendActionTap(action, consumeHeldBlockFlag(resumeDelay));
 
       const rect = padRight.getBoundingClientRect();
       spawnSwipeStreak(
         fxRight,
-        rightTouch.startX - rect.left,
-        rightTouch.startY - rect.top,
+        ref.x - rect.left,
+        ref.y - rect.top,
         clientX - rect.left,
         clientY - rect.top,
         streakColor

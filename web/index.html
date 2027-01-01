@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=9" />
+  <link rel="stylesheet" href="/styles.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
@@ -273,11 +273,11 @@
             <div class="setting-row">
               <div class="setting-info">
                 <span class="setting-label">重擊長按判定時間</span>
-                <span class="setting-desc">右區靜止按住超過此毫秒即進入蓄力重擊（預設 115ms）</span>
+                <span class="setting-desc">右區靜止按住超過此毫秒即進入蓄力重擊（預設 180ms）</span>
               </div>
               <div class="setting-control">
-                <input id="opt-heavy-ms" type="range" min="80" max="320" step="5" value="115" />
-                <span id="val-heavy-ms" class="range-value">115 ms</span>
+                <input id="opt-heavy-ms" type="range" min="100" max="320" step="10" value="180" />
+                <span id="val-heavy-ms" class="range-value">180 ms</span>
               </div>
             </div>
 
@@ -361,6 +361,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>
