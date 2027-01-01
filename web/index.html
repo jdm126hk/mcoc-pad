@@ -260,11 +260,11 @@
             <div class="setting-row">
               <div class="setting-info">
                 <span class="setting-label">Swipe 觸發距離</span>
-                <span class="setting-desc">越細越敏感，輕輕一掃就觸發後撤或衝刺</span>
+                <span class="setting-desc">越細越敏感（預設 20px），輕輕一掃即刻後撤或衝刺</span>
               </div>
               <div class="setting-control">
-                <input id="opt-swipe-dist" type="range" min="16" max="64" step="2" value="26" />
-                <span id="val-swipe-dist" class="range-value">26 px</span>
+                <input id="opt-swipe-dist" type="range" min="12" max="56" step="2" value="20" />
+                <span id="val-swipe-dist" class="range-value">20 px</span>
               </div>
             </div>
 
@@ -274,8 +274,8 @@
                 <span class="setting-desc">右區按住超過此毫秒即進入蓄力重擊</span>
               </div>
               <div class="setting-control">
-                <input id="opt-heavy-ms" type="range" min="120" max="320" step="10" value="185" />
-                <span id="val-heavy-ms" class="range-value">185 ms</span>
+                <input id="opt-heavy-ms" type="range" min="120" max="320" step="10" value="180" />
+                <span id="val-heavy-ms" class="range-value">180 ms</span>
               </div>
             </div>
 
@@ -285,17 +285,17 @@
                 <span class="setting-desc">單次輕點或 Swipe 傳送去 Mac 嘅按住時間</span>
               </div>
               <div class="setting-control">
-                <input id="opt-tap-ms" type="range" min="25" max="90" step="5" value="42" />
-                <span id="val-tap-ms" class="range-value">42 ms</span>
+                <input id="opt-tap-ms" type="range" min="25" max="90" step="5" value="38" />
+                <span id="val-tap-ms" class="range-value">38 ms</span>
               </div>
             </div>
 
             <div class="setting-row">
               <div class="setting-info">
-                <span class="setting-label">即時招架模式（0ms Instant Parry）</span>
-                <span class="setting-desc">左區一掂即按住格擋；若緊接向左掃會自動切換成後撤</span>
+                <span class="setting-label">0ms 極速招架（關閉 = 26ms 防誤擋閃避）</span>
+                <span class="setting-desc">建議保持關閉，閃不可格擋必殺唔會先出格擋；開啟則左區一掂即刻格擋</span>
               </div>
-              <button id="opt-instant-parry" class="toggle-switch" role="switch" aria-checked="true" type="button"></button>
+              <button id="opt-instant-parry" class="toggle-switch" role="switch" aria-checked="false" type="button"></button>
             </div>
 
             <div class="setting-row">

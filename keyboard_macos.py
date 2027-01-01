@@ -151,7 +151,7 @@ class BaseKeyboardBackend:
             self._on_event("up", action, norm)
         return True
 
-    def key_tap(self, key: str, action: str = "", duration_ms: int = 42) -> bool:
+    def key_tap(self, key: str, action: str = "", duration_ms: int = 38) -> bool:
         norm = self.normalize_key(key)
         if norm is None:
             logger.warning("Ignoring unknown key: %r", key)
@@ -159,23 +159,42 @@ class BaseKeyboardBackend:
 
         clamped_ms = max(20, min(200, int(duration_ms)))
 
-        # If a previous tap is still holding this key, release it cleanly first
+        # Cancel any pending release timer on this key
         existing = self._tap_tasks.pop(norm, None)
         if existing and not existing.done():
             existing.cancel()
 
-        async def _run_tap() -> None:
-            try:
-                if norm in self._held_keys:
-                    self._emit_raw(norm, False)
-                    self._held_keys.discard(norm)
-                    await asyncio.sleep(0.008)
+        if norm not in self._held_keys:
+            # Emit keyDown immediately and synchronously (zero event-loop scheduling delay)
+            self._emit_raw(norm, True)
+            self._held_keys.add(norm)
+            if self._on_event:
+                self._on_event("tap", action, norm)
 
+            async def _release_later() -> None:
+                try:
+                    await asyncio.sleep(clamped_ms / 1000.0)
+                except asyncio.CancelledError:
+                    return
+                finally:
+                    if norm in self._held_keys:
+                        self._emit_raw(norm, False)
+                        self._held_keys.discard(norm)
+
+            self._tap_tasks[norm] = asyncio.create_task(_release_later())
+            return True
+
+        # Key is still held from a rapid previous tap: release immediately, short 6ms gap so BlueStacks separates the taps
+        self._emit_raw(norm, False)
+        self._held_keys.discard(norm)
+
+        async def _repress_and_release() -> None:
+            try:
+                await asyncio.sleep(0.006)
                 self._emit_raw(norm, True)
                 self._held_keys.add(norm)
                 if self._on_event:
                     self._on_event("tap", action, norm)
-
                 await asyncio.sleep(clamped_ms / 1000.0)
             except asyncio.CancelledError:
                 return
@@ -184,7 +203,7 @@ class BaseKeyboardBackend:
                     self._emit_raw(norm, False)
                     self._held_keys.discard(norm)
 
-        self._tap_tasks[norm] = asyncio.create_task(_run_tap())
+        self._tap_tasks[norm] = asyncio.create_task(_repress_and_release())
         return True
 
     def release_all(self) -> None:

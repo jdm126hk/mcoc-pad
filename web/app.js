@@ -14,10 +14,10 @@
 
   const DEFAULT_PREFS = {
     mode: "touch",          // "touch" | "buttons"
-    swipeDist: 26,          // px
-    heavyMs: 185,           // ms hold before Heavy Charge activates
-    tapMs: 42,              // ms pulse sent to BlueStacks
-    instantParry: true,     // 0ms Block on left touchstart, cancels to Dex on left swipe
+    swipeDist: 20,          // px (tuned for ultra-snappy direct screen swipes)
+    heavyMs: 180,           // ms hold before Heavy Charge activates
+    tapMs: 38,              // ms pulse sent to BlueStacks
+    instantParry: false,    // false = 26ms Smart Parry (prevents accidental block frame before Dex on unblockables)
     haptics: true,
     sound: false,
   };
@@ -78,7 +78,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v1");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v2");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -86,7 +86,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v1", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v2", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -252,6 +252,18 @@
     }
   }
 
+  // Prevent iOS Safari scroll/back-swipe gesture latency on the combat deck
+  const deckArea = document.querySelector(".deck-area");
+  if (deckArea) {
+    deckArea.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!settingsModal.classList.contains("open")) e.preventDefault();
+      },
+      { passive: false }
+    );
+  }
+
   // Safety: Release all held keys when tab hides or blurs
   function releaseAllSafely() {
     sendWS({ t: "release_all" });
@@ -370,18 +382,19 @@
     positionRing(ringLeft, padLeft, e.clientX, e.clientY, true, false);
 
     if (prefs.instantParry) {
-      // Zero-latency Parry: immediately hold Block on touch
+      // Literal 0ms Parry: immediately hold Block on touch
       leftTouch.isBlocking = true;
       sendActionDown("block");
       flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
     } else {
+      // 26ms Smart Parry (~1.5 frames): fast Dex flicks trigger cleanly with ZERO accidental block frame
       leftTouch.blockDelayTimer = setTimeout(() => {
         if (leftTouch.pointerId === e.pointerId && !leftTouch.swiped) {
           leftTouch.isBlocking = true;
           sendActionDown("block");
           flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
         }
-      }, 45);
+      }, 26);
     }
   });
 
@@ -396,14 +409,16 @@
     const dy = e.clientY - leftTouch.startY;
     const elapsed = performance.now() - leftTouch.startTime;
 
-    // Swipe Left -> Dexterity / Dash Back!
-    if (dx <= -prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.85 && elapsed <= 260) {
+    // Swipe Left -> Dexterity / Dash Back (0.55 ratio supports natural thumb-arc swipes)
+    if (dx <= -prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55 && elapsed <= 260) {
       leftTouch.swiped = true;
       if (leftTouch.blockDelayTimer) {
         clearTimeout(leftTouch.blockDelayTimer);
         leftTouch.blockDelayTimer = null;
       }
-      if (leftTouch.isBlocking) {
+
+      const wasBlocking = leftTouch.isBlocking;
+      if (wasBlocking) {
         sendActionUp("block");
         leftTouch.isBlocking = false;
       }
@@ -417,7 +432,12 @@
         e.clientY - rect.top,
         "linear-gradient(90deg, rgba(45,212,191,0.2), #14b8a6)"
       );
-      sendActionTap("dex");
+      if (wasBlocking) {
+        // Tiny 10ms separation so BlueStacks cleanly separates block release from left-swipe
+        setTimeout(() => sendActionTap("dex"), 10);
+      } else {
+        sendActionTap("dex");
+      }
       flashZone(padLeft, labelLeft, "state-dex", ACTION_META.dex.label, 220);
     }
   });
@@ -502,8 +522,8 @@
     const dx = e.clientX - rightTouch.startX;
     const dy = e.clientY - rightTouch.startY;
 
-    // Swipe Right -> Medium Attack / Dash Forward!
-    if (dx >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.85) {
+    // Swipe Right -> Medium Attack / Dash Forward (0.55 ratio supports natural thumb-arc swipes)
+    if (dx >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
       rightTouch.swiped = true;
       if (rightTouch.heavyTimer) {
         clearTimeout(rightTouch.heavyTimer);
