@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -262,18 +262,18 @@
             <div class="setting-row">
               <div class="setting-info">
                 <span class="setting-label">Swipe 觸發距離</span>
-                <span class="setting-desc">越細越敏感（預設 24px），輕輕一掃即刻後撤或衝刺</span>
+                <span class="setting-desc">越細越敏感（預設 18px；格擋中右手閃避自動 14px 一撥即退）</span>
               </div>
               <div class="setting-control">
-                <input id="opt-swipe-dist" type="range" min="12" max="56" step="2" value="24" />
-                <span id="val-swipe-dist" class="range-value">24 px</span>
+                <input id="opt-swipe-dist" type="range" min="12" max="56" step="2" value="18" />
+                <span id="val-swipe-dist" class="range-value">18 px</span>
               </div>
             </div>
 
             <div class="setting-row">
               <div class="setting-info">
-                <span class="setting-label">重擊長按判定時間</span>
-                <span class="setting-desc">右區按住超過此毫秒即進入蓄力重擊（預設 160ms）</span>
+                <span class="setting-label">重擊長按判定時間（僅關閉極速攻擊時生效）</span>
+                <span class="setting-desc">關閉極速攻擊後改用獨立 K 鍵蓄力重擊</span>
               </div>
               <div class="setting-control">
                 <input id="opt-heavy-ms" type="range" min="100" max="320" step="10" value="160" />
@@ -284,11 +284,11 @@
             <div class="setting-row">
               <div class="setting-info">
                 <span class="setting-label">按鍵脈衝時長（BlueStacks 穩定度）</span>
-                <span class="setting-desc">單次輕點或 Swipe 傳送去 Mac 嘅按住時間</span>
+                <span class="setting-desc">單次輕點或 Swipe 傳送去電腦嘅按住時間</span>
               </div>
               <div class="setting-control">
-                <input id="opt-tap-ms" type="range" min="25" max="90" step="5" value="38" />
-                <span id="val-tap-ms" class="range-value">38 ms</span>
+                <input id="opt-tap-ms" type="range" min="25" max="90" step="5" value="36" />
+                <span id="val-tap-ms" class="range-value">36 ms</span>
               </div>
             </div>
 
@@ -298,6 +298,14 @@
                 <span class="setting-desc">左區一掂第 0 毫秒即刻格擋搶 Parry；關閉則改用 26ms 防誤擋模式</span>
               </div>
               <button id="opt-instant-parry" class="toggle-switch" role="switch" aria-checked="true" type="button"></button>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">極速攻擊引擎（預設開啟，輕擊快 ~50ms / 重擊快 ~135ms）</span>
+                <span class="setting-desc">同真手機右屏一樣：24ms 即發 J，快放=輕擊、按實=直接蓄力重擊</span>
+              </div>
+              <button id="opt-fast-attack" class="toggle-switch" role="switch" aria-checked="true" type="button"></button>
             </div>
 
             <div class="setting-row">
@@ -342,10 +350,10 @@
             </div>
           </div>
           <ol class="guide-steps">
-            <li>在 MacBook 開啟 <strong>BlueStacks</strong> 並進入 MCOC 戰鬥（或練習模式）。</li>
+            <li>在電腦開啟 <strong>BlueStacks</strong> 並進入 MCOC 戰鬥（或練習模式）。</li>
             <li>打開 BlueStacks 側邊欄嘅 <strong>遊戲操控（Controls Editor）</strong>。</li>
             <li><strong>左半畫面</strong>：拖一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="block">A</strong>（按住就會持續格擋／招架）；拖一個 <strong>向左 Swipe 滑動</strong> 綁定 <strong data-bind="dex">S</strong>。</li>
-            <li><strong>右半畫面</strong>：放兩個 <strong>Tap 點擊</strong> 分別綁定 <strong data-bind="light">J</strong>（輕擊）同 <strong data-bind="heavy">K</strong>（重擊長按）；再拖一個 <strong>向右 Swipe 滑動</strong> 綁定 <strong data-bind="medium">L</strong>（衝刺中擊）。</li>
+            <li><strong>右半畫面</strong>：放一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="light">J</strong>（輕點=輕擊、長按=重擊）；再拖一個 <strong>向右 Swipe 滑動</strong> 綁定 <strong data-bind="medium">L</strong>（衝刺中擊）。</li>
             <li>喺左下角 <strong>必殺技槽</strong> 放 Tap 綁定 <strong data-bind="sp">SPACE</strong>，<strong>聖物掣</strong> 放 Tap 綁定 <strong data-bind="relic">R</strong>，按儲存就搞掂！</li>
           </ol>
         </div>
@@ -353,6 +361,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>

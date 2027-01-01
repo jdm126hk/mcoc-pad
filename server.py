@@ -515,12 +515,19 @@ class MCOCPadServer:
         if not key:
             return
 
+        rel_action = msg.get("rel")
+        rel_key = self.keymap.get(rel_action) if isinstance(rel_action, str) else None
+        if rel_key and rel_key != key:
+            self.keyboard.key_up(rel_key, action=rel_action)
+            # Minimal 3ms local separation (zero extra Wi-Fi hop) so BlueStacks registers release cleanly
+            await asyncio.sleep(0.003)
+
         if msg_type == "down":
             self.keyboard.key_down(key, action=action)
         elif msg_type == "up":
             self.keyboard.key_up(key, action=action)
         elif msg_type == "tap":
-            duration = int(msg.get("ms", 42))
+            duration = int(msg.get("ms", 36))
             self.keyboard.key_tap(key, action=action, duration_ms=duration)
 
     async def _serve_static(self, writer: asyncio.StreamWriter, path: str) -> None:

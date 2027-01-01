@@ -14,10 +14,11 @@
 
   const DEFAULT_PREFS = {
     mode: "touch",          // "touch" | "buttons"
-    swipeDist: 24,          // px (snappy swipe while forgiving thumb wobble on Hold)
-    heavyMs: 160,           // ms hold before Heavy Charge activates
-    tapMs: 38,              // ms pulse sent to BlueStacks
+    swipeDist: 18,          // px (ultra-snappy Medium/Dex swipe detection)
+    heavyMs: 160,           // ms (used only when fastAttack is OFF)
+    tapMs: 36,              // ms pulse sent to BlueStacks
     instantParry: true,     // 0ms Block on left touchstart for razor-sharp Parry timing
+    fastAttack: true,       // Predictive 24ms Right-Zone Light + direct-hold Heavy (saves ~50ms on L & ~135ms on H!)
     haptics: true,
     sound: false,
   };
@@ -80,7 +81,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v4");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v5");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -88,7 +89,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v4", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v5", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -166,8 +167,9 @@
     }
   }
 
-  function sendActionDown(action) {
-    sendWS({ t: "down", a: action });
+  function sendActionDown(action, relAction = null) {
+    const payload = relAction ? { t: "down", a: action, rel: relAction } : { t: "down", a: action };
+    sendWS(payload);
     requestAnimationFrame(() => {
       triggerFeedback(action);
       pushCombo(action);
@@ -178,8 +180,11 @@
     sendWS({ t: "up", a: action });
   }
 
-  function sendActionTap(action) {
-    sendWS({ t: "tap", a: action, ms: prefs.tapMs });
+  function sendActionTap(action, relAction = null) {
+    const payload = relAction
+      ? { t: "tap", a: action, ms: prefs.tapMs, rel: relAction }
+      : { t: "tap", a: action, ms: prefs.tapMs };
+    sendWS(payload);
     requestAnimationFrame(() => {
       triggerFeedback(action);
       pushCombo(action);
@@ -520,9 +525,11 @@
 
       const wasBlocking = leftTouch.isBlocking;
       if (wasBlocking) {
-        sendActionUp("block");
         leftTouch.isBlocking = false;
       }
+
+      // Single atomic packet: server releases Block and fires Swipe locally with 3ms gap (zero extra Wi-Fi delay!)
+      sendActionTap(action, wasBlocking ? "block" : null);
 
       const rect = padLeft.getBoundingClientRect();
       spawnSwipeStreak(
@@ -533,12 +540,6 @@
         clientY - rect.top,
         streakColor
       );
-      if (wasBlocking) {
-        // 15ms (~1 frame at 60fps) gap so BlueStacks cleanly finishes releasing Block before executing Swipe
-        setTimeout(() => sendActionTap(action), 15);
-      } else {
-        sendActionTap(action);
-      }
       flashZone(padLeft, labelLeft, stateClass, ACTION_META[action].label, 220);
     }
   }
@@ -625,62 +626,159 @@
   });
 
   // =========================================================================
-  // RIGHT TOUCH ZONE: TAP=LIGHT (L), SWIPE RIGHT=MEDIUM/DASH (M), HOLD=HEAVY (H)
+  // RIGHT TOUCH ZONE:
+  //   fastAttack ON (default): Predictive 24ms Light/Heavy (same as native MCOC!)
+  //     - Stationary for 24ms -> sends Light (J) DOWN immediately (release quickly = Light, keep holding = Heavy!)
+  //     - Moving horizontally -> extends swipe window cleanly -> Swipe Right = Medium (L), Swipe Left = Dex (S)
+  //   fastAttack OFF (legacy): Tap on release = Light (J), Hold 160ms = Heavy (K), Swipe = Medium/Dex
   // =========================================================================
   const rightTouch = {
     id: null,
     startX: 0,
     startY: 0,
-    isHeavy: false,
+    lastX: 0,
+    lastY: 0,
+    isHoldingRight: false,   // fastAttack mode: J is currently held down (Light if released soon, Heavy if held)
+    holdStartedAt: 0,
+    isHeavy: false,          // true once Heavy visual/state engaged
     swiped: false,
+    fastTimer: null,
     heavyTimer: null,
+    minReleaseTimer: null,
   };
 
   function resetRightZone() {
+    if (rightTouch.fastTimer) {
+      clearTimeout(rightTouch.fastTimer);
+      rightTouch.fastTimer = null;
+    }
     if (rightTouch.heavyTimer) {
       clearTimeout(rightTouch.heavyTimer);
       rightTouch.heavyTimer = null;
     }
-    if (rightTouch.isHeavy) {
-      sendActionUp("heavy");
-      rightTouch.isHeavy = false;
+    if (rightTouch.minReleaseTimer) {
+      clearTimeout(rightTouch.minReleaseTimer);
+      rightTouch.minReleaseTimer = null;
     }
+    if (rightTouch.isHoldingRight) {
+      sendActionUp("light");
+      rightTouch.isHoldingRight = false;
+    }
+    if (rightTouch.isHeavy && !prefs.fastAttack) {
+      sendActionUp("heavy");
+    }
+    rightTouch.isHeavy = false;
     rightTouch.id = null;
     rightTouch.swiped = false;
     positionRing(ringRight, padRight, 0, 0, false);
     clearZoneVisual(padRight, labelRight);
   }
 
+  function consumeHeldBlockFlag() {
+    if (leftTouch.blockDelayTimer) {
+      clearTimeout(leftTouch.blockDelayTimer);
+      leftTouch.blockDelayTimer = null;
+    }
+    if (leftTouch.minReleaseTimer) {
+      clearTimeout(leftTouch.minReleaseTimer);
+      leftTouch.minReleaseTimer = null;
+    }
+    if (leftTouch.isBlocking) {
+      leftTouch.isBlocking = false;
+      clearZoneVisual(padLeft, labelLeft);
+      return "block";
+    }
+    return null;
+  }
+
+  function engageFastRightHold(id) {
+    if (rightTouch.id !== id || rightTouch.swiped || rightTouch.isHoldingRight) return;
+    const rel = consumeHeldBlockFlag();
+    // Send J DOWN immediately (cuts ~50ms off Light & ~135ms off Heavy!)
+    rightTouch.isHoldingRight = true;
+    rightTouch.holdStartedAt = performance.now();
+    sendActionDown("light", rel);
+    flashZone(padRight, labelRight, "state-light", ACTION_META.light.label, 0);
+
+    // After 175ms of continuous hold, switch visual indicator to golden Heavy Charge
+    rightTouch.heavyTimer = setTimeout(() => {
+      if (rightTouch.id === id && rightTouch.isHoldingRight && !rightTouch.swiped) {
+        rightTouch.isHeavy = true;
+        positionRing(ringRight, padRight, rightTouch.lastX, rightTouch.lastY, true, true);
+        flashZone(padRight, labelRight, "state-heavy", ACTION_META.heavy.label, 0);
+        requestAnimationFrame(() => {
+          triggerFeedback("heavy");
+          pushCombo("heavy");
+        });
+      }
+    }, 175);
+  }
+
   function startRightInput(id, clientX, clientY) {
     if (rightTouch.id !== null) return;
+    // If previous ultra-fast Light tap is still in its 32ms min-hold window, release it cleanly right away
+    if (rightTouch.minReleaseTimer) {
+      clearTimeout(rightTouch.minReleaseTimer);
+      rightTouch.minReleaseTimer = null;
+      if (rightTouch.isHoldingRight) {
+        sendActionUp("light");
+        rightTouch.isHoldingRight = false;
+      }
+    }
+
     rightTouch.id = id;
     rightTouch.startX = clientX;
     rightTouch.startY = clientY;
+    rightTouch.lastX = clientX;
+    rightTouch.lastY = clientY;
     rightTouch.swiped = false;
     rightTouch.isHeavy = false;
+    rightTouch.isHoldingRight = false;
 
     positionRing(ringRight, padRight, clientX, clientY, true, false);
 
-    rightTouch.heavyTimer = setTimeout(() => {
-      if (rightTouch.id === id && !rightTouch.swiped) {
-        rightTouch.isHeavy = true;
-        sendActionDown("heavy");
-        positionRing(ringRight, padRight, rightTouch.startX, rightTouch.startY, true, true);
-        flashZone(padRight, labelRight, "state-heavy", ACTION_META.heavy.label, 0);
-      }
-    }, prefs.heavyMs);
+    if (prefs.fastAttack) {
+      // Predictive 24ms check: if thumb hasn't started swiping, engage right-screen hold immediately!
+      rightTouch.fastTimer = setTimeout(() => {
+        rightTouch.fastTimer = null;
+        if (rightTouch.id !== id || rightTouch.swiped) return;
+        const driftX = Math.abs(rightTouch.lastX - rightTouch.startX);
+        if (driftX >= 6) {
+          // Thumb is already sliding horizontally into a Swipe — give it 28ms more before committing to Light/Heavy
+          rightTouch.fastTimer = setTimeout(() => {
+            rightTouch.fastTimer = null;
+            engageFastRightHold(id);
+          }, 28);
+        } else {
+          engageFastRightHold(id);
+        }
+      }, 24);
+    } else {
+      rightTouch.heavyTimer = setTimeout(() => {
+        if (rightTouch.id === id && !rightTouch.swiped) {
+          rightTouch.isHeavy = true;
+          sendActionDown("heavy", consumeHeldBlockFlag());
+          positionRing(ringRight, padRight, rightTouch.startX, rightTouch.startY, true, true);
+          flashZone(padRight, labelRight, "state-heavy", ACTION_META.heavy.label, 0);
+        }
+      }, prefs.heavyMs);
+    }
   }
 
   function moveRightInput(id, clientX, clientY) {
     if (id !== rightTouch.id) return;
+    rightTouch.lastX = clientX;
+    rightTouch.lastY = clientY;
     positionRing(ringRight, padRight, clientX, clientY, true, rightTouch.isHeavy);
-    if (rightTouch.swiped || rightTouch.isHeavy) return;
+    if (rightTouch.swiped || rightTouch.isHeavy || rightTouch.isHoldingRight) return;
 
     const dx = clientX - rightTouch.startX;
     const dy = clientY - rightTouch.startY;
+    // Hair-trigger 14px swipe when cancelling out of Hold Block with Right thumb!
+    const threshold = leftTouch.isBlocking ? Math.min(prefs.swipeDist, 14) : prefs.swipeDist;
 
     // Horizontal swipe on Right Zone: Swipe Right -> Medium/Dash, Swipe Left -> Dex/Dash Back
-    if (Math.abs(dx) >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
+    if (Math.abs(dx) >= threshold && Math.abs(dx) > Math.abs(dy) * 0.55) {
       const isLeftSwipe = dx < 0;
       const action = isLeftSwipe ? "dex" : "medium";
       const stateClass = isLeftSwipe ? "state-dex" : "state-medium";
@@ -689,22 +787,17 @@
         : "linear-gradient(90deg, rgba(248,113,113,0.2), #ef4444)";
 
       rightTouch.swiped = true;
+      if (rightTouch.fastTimer) {
+        clearTimeout(rightTouch.fastTimer);
+        rightTouch.fastTimer = null;
+      }
       if (rightTouch.heavyTimer) {
         clearTimeout(rightTouch.heavyTimer);
         rightTouch.heavyTimer = null;
       }
 
-      // If Left thumb is currently holding Block, cleanly release Block before firing Swipe
-      let releasedBlock = false;
-      if (leftTouch.isBlocking) {
-        sendActionUp("block");
-        leftTouch.isBlocking = false;
-        clearZoneVisual(padLeft, labelLeft);
-        releasedBlock = true;
-      } else if (leftTouch.blockDelayTimer) {
-        clearTimeout(leftTouch.blockDelayTimer);
-        leftTouch.blockDelayTimer = null;
-      }
+      // Single atomic packet: immediately release held Block & fire Dex/Medium with 3ms server gap
+      sendActionTap(action, consumeHeldBlockFlag());
 
       const rect = padRight.getBoundingClientRect();
       spawnSwipeStreak(
@@ -715,29 +808,55 @@
         clientY - rect.top,
         streakColor
       );
-      if (releasedBlock) {
-        setTimeout(() => sendActionTap(action), 15);
-      } else {
-        sendActionTap(action);
-      }
       flashZone(padRight, labelRight, stateClass, ACTION_META[action].label, 220);
     }
   }
 
   function endRightInput(id) {
     if (id !== rightTouch.id) return;
+    if (rightTouch.fastTimer) {
+      clearTimeout(rightTouch.fastTimer);
+      rightTouch.fastTimer = null;
+    }
     if (rightTouch.heavyTimer) {
       clearTimeout(rightTouch.heavyTimer);
       rightTouch.heavyTimer = null;
     }
 
-    if (rightTouch.isHeavy) {
-      sendActionUp("heavy");
-      rightTouch.isHeavy = false;
-      clearZoneVisual(padRight, labelRight);
-    } else if (!rightTouch.swiped) {
-      sendActionTap("light");
-      flashZone(padRight, labelRight, "state-light", ACTION_META.light.label, 170);
+    if (prefs.fastAttack) {
+      if (rightTouch.isHoldingRight) {
+        const heldFor = performance.now() - rightTouch.holdStartedAt;
+        const minTapMs = 32;
+        if (!rightTouch.isHeavy && heldFor < minTapMs) {
+          const remaining = Math.ceil(minTapMs - heldFor);
+          rightTouch.minReleaseTimer = setTimeout(() => {
+            rightTouch.minReleaseTimer = null;
+            if (rightTouch.id === null && rightTouch.isHoldingRight) {
+              sendActionUp("light");
+              rightTouch.isHoldingRight = false;
+              clearZoneVisual(padRight, labelRight);
+            }
+          }, remaining);
+        } else {
+          sendActionUp("light");
+          rightTouch.isHoldingRight = false;
+          clearZoneVisual(padRight, labelRight);
+        }
+        rightTouch.isHeavy = false;
+      } else if (!rightTouch.swiped) {
+        // Ultra-fast tap lifted before 24ms -> fire Light immediately!
+        sendActionTap("light", consumeHeldBlockFlag());
+        flashZone(padRight, labelRight, "state-light", ACTION_META.light.label, 150);
+      }
+    } else {
+      if (rightTouch.isHeavy) {
+        sendActionUp("heavy");
+        rightTouch.isHeavy = false;
+        clearZoneVisual(padRight, labelRight);
+      } else if (!rightTouch.swiped) {
+        sendActionTap("light", consumeHeldBlockFlag());
+        flashZone(padRight, labelRight, "state-light", ACTION_META.light.label, 170);
+      }
     }
 
     rightTouch.id = null;
@@ -806,11 +925,9 @@
       sendActionDown(action);
       return;
     }
-    if (action === "dex" && blockButtonHeld) {
-      // Allow pressing Dex directly while holding Block button in Arcade Mode
-      sendActionUp("block");
+    if ((action === "dex" || action === "medium" || action === "light") && blockButtonHeld) {
       blockButtonHeld = false;
-      setTimeout(() => sendActionTap("dex"), 15);
+      sendActionTap(action, "block");
       return;
     }
     if (mode === "hold") {
@@ -945,6 +1062,7 @@
   const optTapMs = document.getElementById("opt-tap-ms");
   const valTapMs = document.getElementById("val-tap-ms");
   const optInstantParry = document.getElementById("opt-instant-parry");
+  const optFastAttack = document.getElementById("opt-fast-attack");
   const optHaptics = document.getElementById("opt-haptics");
   const optSound = document.getElementById("opt-sound");
   const keymapGrid = document.getElementById("keymap-grid");
@@ -958,6 +1076,7 @@
     optTapMs.value = String(prefs.tapMs);
     valTapMs.textContent = `${prefs.tapMs} ms`;
     optInstantParry.setAttribute("aria-checked", String(prefs.instantParry));
+    if (optFastAttack) optFastAttack.setAttribute("aria-checked", String(prefs.fastAttack));
     optHaptics.setAttribute("aria-checked", String(prefs.haptics));
     optSound.setAttribute("aria-checked", String(prefs.sound));
   }
@@ -981,6 +1100,7 @@
   });
 
   function wireToggle(el, key) {
+    if (!el) return;
     el.addEventListener("click", () => {
       prefs[key] = !prefs[key];
       el.setAttribute("aria-checked", String(prefs[key]));
@@ -990,6 +1110,7 @@
   }
 
   wireToggle(optInstantParry, "instantParry");
+  wireToggle(optFastAttack, "fastAttack");
   wireToggle(optHaptics, "haptics");
   wireToggle(optSound, "sound");
 
