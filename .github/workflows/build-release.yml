@@ -1,0 +1,149 @@
+name: Build Standalone Apps (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or update (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python -m unittest -v test_server.py
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build MCOC_Pad.exe
+        run: |
+          pyinstaller --noconfirm --clean --onefile --console ^
+            --name MCOC_Pad ^
+            --add-data "web;web" ^
+            server.py
+        shell: cmd
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_pkg | Out-Null
+          Copy-Item dist/MCOC_Pad.exe release_pkg/
+          Copy-Item README.md release_pkg/
+          Compress-Archive -Path release_pkg/* -DestinationPath MCOC-Pad-Windows.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCOC-Pad-Windows
+          path: MCOC-Pad-Windows.zip
+
+  build-macos:
+    name: Build macOS (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            label: AppleSilicon
+            artifact_name: MCOC-Pad-macOS-AppleSilicon.zip
+          - os: macos-15-intel
+            label: Intel
+            artifact_name: MCOC-Pad-macOS-Intel.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python3 -m unittest -v test_server.py
+
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pip pyinstaller
+
+      - name: Build MCOC Pad.app
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed \
+            --name "MCOC Pad" \
+            --osx-bundle-identifier "com.jdm126hk.mcocpad" \
+            --add-data "web:web" \
+            server.py
+          codesign --force --deep --sign - "dist/MCOC Pad.app"
+
+      - name: Package macOS ZIP
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "dist/MCOC Pad.app" "${{ matrix.artifact_name }}"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCOC-Pad-macOS-${{ matrix.label }}
+          path: ${{ matrix.artifact_name }}
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List built packages
+        run: ls -lh artifacts/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## MCOC Pad 免安裝 Python 獨立版（Windows & macOS）
+
+          直接下載對應系統嘅壓縮檔解壓即用，**完全唔使裝 Python、唔使開終端機**！
+
+          ### 下載揀邊個？
+          - **Windows 電腦**：下載 **`MCOC-Pad-Windows.zip`** ➔ 解壓後雙擊 **`MCOC_Pad.exe`**
+          - **MacBook (M1 / M2 / M3 / M4 晶片)**：下載 **`MCOC-Pad-macOS-AppleSilicon.zip`** ➔ 解壓後雙擊 **`MCOC Pad.app`**
+          - **MacBook (舊款 Intel 晶片)**：下載 **`MCOC-Pad-macOS-Intel.zip`** ➔ 解壓後雙擊 **`MCOC Pad.app`**
+
+          ### 第一次打開小提示
+          - **macOS**：如提示「無法驗證開發者」，去 **系統設定 → 隱私權與安全性 → 按「仍要打開」** 一次即可；另外記住喺「輔助使用」勾選 **MCOC Pad**。
+          - **Windows**：如彈出 SmartScreen 提示，按 **「其他資訊 → 仍要執行」**；防火牆提示請按 **允許私人網路存取**。
+          - **手機端**：零安裝！同一個 Wi-Fi 掃描畫面上嘅 QR Code，iPhone 建議 Safari 分享 →「加入主畫面」變全螢幕無網址列 App。
+          EOF
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/*.zip --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --notes-file notes.md --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" artifacts/*.zip \
+              --title "MCOC Pad $TAG (Windows & macOS)" \
+              --notes-file notes.md \
+              --repo "${{ github.repository }}"
+          fi

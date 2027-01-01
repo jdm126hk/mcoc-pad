@@ -1,9 +1,12 @@
 """
-macOS Quartz CoreGraphics keyboard injector using Python's built-in ctypes.
+Cross-platform native keyboard injector using Python's built-in ctypes.
 
-Zero external dependencies required — calls CoreGraphics, CoreFoundation, and
-ApplicationServices directly on both Apple Silicon (arm64) and Intel (x86_64) Macs.
-Falls back to a logging dry-run backend on non-macOS platforms or when --dry-run is set.
+- macOS (Apple Silicon & Intel): CoreGraphics CGEventCreateKeyboardEvent + CGEventPost
+- Windows (10 / 11): user32.dll SendInput with hardware Scan Codes (KEYEVENTF_SCANCODE)
+  for full compatibility with BlueStacks 5 & DirectInput games.
+- Linux / --dry-run: logging test backend.
+
+Zero external Python dependencies required!
 """
 
 from __future__ import annotations
@@ -80,13 +83,44 @@ MACOS_KEYCODES: dict[str, int] = {
     "up": 0x7E,
 }
 
+# Windows Virtual-Key (VK_*) codes matching every supported key
+WINDOWS_VK_CODES: dict[str, int] = {
+    **{ch: ord(ch.upper()) for ch in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    "equal": 0xBB,
+    "minus": 0xBD,
+    "rightbracket": 0xDD,
+    "leftbracket": 0xDB,
+    "return": 0x0D,
+    "enter": 0x0D,
+    "quote": 0xDE,
+    "semicolon": 0xBA,
+    "backslash": 0xDC,
+    "comma": 0xBC,
+    "slash": 0xBF,
+    "period": 0xBE,
+    "tab": 0x09,
+    "space": 0x20,
+    "grave": 0xC0,
+    "backspace": 0x08,
+    "delete": 0x08,
+    "escape": 0x1B,
+    "esc": 0x1B,
+    "shift": 0x10,
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
+}
+
+WINDOWS_EXTENDED_KEYS: set[str] = {"left", "up", "right", "down"}
+
 # Default BlueStacks keybindings tailored for Marvel Contest of Champions
 DEFAULT_KEYMAP: dict[str, str] = {
     "block": "a",     # Hold left screen -> Block / Parry
-    "dex": "s",       # Swipe left on left screen -> Dash Back / Dexterity
+    "dex": "s",       # Swipe left -> Dash Back / Dexterity
     "light": "j",     # Tap right screen -> Light Attack
     "heavy": "k",     # Hold right screen -> Heavy Attack
-    "medium": "l",    # Swipe right on right screen -> Medium Attack / Dash Forward
+    "medium": "l",    # Swipe right -> Medium Attack / Dash Forward
     "sp": "space",    # Tap Special Attack bar -> SP1 / SP2 / SP3
     "relic": "r",     # Tap Relic / Striker button
     "pause": "p",     # Tap Pause button
@@ -97,7 +131,7 @@ K_CG_EVENT_SOURCE_STATE_HID_SYSTEM = 1
 
 
 class BaseKeyboardBackend:
-    """Abstract keyboard backend with async tap and stuck-key protection."""
+    """Abstract keyboard backend with synchronous keyDown tap and stuck-key protection."""
 
     def __init__(self, on_event: Optional[Callable[[str, str, str], None]] = None) -> None:
         self._held_keys: set[str] = set()
@@ -293,14 +327,117 @@ class MacOSQuartzKeyboardBackend(BaseKeyboardBackend):
             self._cf.CFRelease(event)
 
 
+class WindowsSendInputKeyboardBackend(BaseKeyboardBackend):
+    """Native Windows user32 SendInput keyboard injector with hardware scan codes."""
+
+    INPUT_KEYBOARD = 1
+    KEYEVENTF_EXTENDEDKEY = 0x0001
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_SCANCODE = 0x0008
+    MAPVK_VK_TO_VSC = 0
+
+    def __init__(self, on_event: Optional[Callable[[str, str, str], None]] = None) -> None:
+        super().__init__(on_event=on_event)
+
+        ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_long),
+                ("dy", ctypes.c_long),
+                ("mouseData", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_uint16),
+                ("wScan", ctypes.c_uint16),
+                ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [
+                ("uMsg", ctypes.c_uint32),
+                ("wParamL", ctypes.c_uint16),
+                ("wParamH", ctypes.c_uint16),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [
+                ("mi", MOUSEINPUT),
+                ("ki", KEYBDINPUT),
+                ("hi", HARDWAREINPUT),
+            ]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("_union",)
+            _fields_ = [
+                ("type", ctypes.c_uint32),
+                ("_union", _INPUT_UNION),
+            ]
+
+        self._INPUT = INPUT
+        self._KEYBDINPUT = KEYBDINPUT
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._user32.SendInput.argtypes = [
+            ctypes.c_uint,
+            ctypes.POINTER(INPUT),
+            ctypes.c_int,
+        ]
+        self._user32.SendInput.restype = ctypes.c_uint
+        self._user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+        self._user32.MapVirtualKeyW.restype = ctypes.c_uint
+
+    @property
+    def backend_name(self) -> str:
+        return "windows-sendinput"
+
+    def _emit_raw(self, key: str, is_down: bool) -> None:
+        vk = WINDOWS_VK_CODES.get(key)
+        if vk is None:
+            return
+        scan = self._user32.MapVirtualKeyW(vk, self.MAPVK_VK_TO_VSC)
+        flags = 0
+        w_vk = vk
+        if scan:
+            flags |= self.KEYEVENTF_SCANCODE
+            w_vk = 0  # Using pure hardware scan code for maximum game/BlueStacks compatibility
+        if key in WINDOWS_EXTENDED_KEYS:
+            flags |= self.KEYEVENTF_EXTENDEDKEY
+        if not is_down:
+            flags |= self.KEYEVENTF_KEYUP
+
+        inp = self._INPUT(
+            type=self.INPUT_KEYBOARD,
+            ki=self._KEYBDINPUT(wVk=w_vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0),
+        )
+        self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(self._INPUT))
+
+
 def create_keyboard_backend(
     dry_run: bool = False,
     on_event: Optional[Callable[[str, str, str], None]] = None,
 ) -> BaseKeyboardBackend:
-    if dry_run or sys.platform != "darwin":
+    if dry_run:
         return DryRunKeyboardBackend(on_event=on_event)
-    try:
-        return MacOSQuartzKeyboardBackend(on_event=on_event)
-    except Exception as exc:
-        logger.warning("Could not initialize macOS Quartz backend (%s); using dry-run.", exc)
-        return DryRunKeyboardBackend(on_event=on_event)
+
+    if sys.platform == "darwin":
+        try:
+            return MacOSQuartzKeyboardBackend(on_event=on_event)
+        except Exception as exc:
+            logger.warning("Could not initialize macOS Quartz backend (%s); using dry-run.", exc)
+            return DryRunKeyboardBackend(on_event=on_event)
+
+    if sys.platform == "win32":
+        try:
+            return WindowsSendInputKeyboardBackend(on_event=on_event)
+        except Exception as exc:
+            logger.warning("Could not initialize Windows SendInput backend (%s); using dry-run.", exc)
+            return DryRunKeyboardBackend(on_event=on_event)
+
+    return DryRunKeyboardBackend(on_event=on_event)

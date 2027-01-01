@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import os
 import platform
 import signal
 import socket
@@ -23,6 +24,7 @@ import struct
 import subprocess
 import sys
 import time
+import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
@@ -34,9 +36,24 @@ from keyboard_macos import (
     create_keyboard_backend,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 WEB_DIR = BASE_DIR / "web"
-KEYMAP_PATH = BASE_DIR / "keymap.json"
+
+
+def _resolve_keymap_path() -> Path:
+    if not IS_FROZEN:
+        return Path(__file__).resolve().parent / "keymap.json"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "MCOC Pad" / "keymap.json"
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "MCOC Pad" / "keymap.json"
+    return Path.home() / ".mcoc_pad" / "keymap.json"
+
+
+KEYMAP_PATH = _resolve_keymap_path()
 
 WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -94,6 +111,7 @@ def load_keymap() -> dict[str, str]:
 
 def save_keymap(keymap: dict[str, str]) -> None:
     try:
+        KEYMAP_PATH.parent.mkdir(parents=True, exist_ok=True)
         KEYMAP_PATH.write_text(
             json.dumps(keymap, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
@@ -239,6 +257,7 @@ class MCOCPadServer:
         self.controllers: set[WebSocketConnection] = set()
         self.monitors: set[WebSocketConnection] = set()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._stop_event: Optional[asyncio.Event] = None
         self.keyboard: BaseKeyboardBackend = create_keyboard_backend(
             dry_run=dry_run,
             on_event=self._on_keyboard_event,
@@ -345,6 +364,19 @@ class MCOCPadServer:
             qs = parse_qs(parsed.query)
             role = qs.get("role", ["controller"])[0]
             await self._handle_websocket(reader, writer, headers, role, peer)
+            return
+
+        if method == "POST" and path == "/api/shutdown":
+            peer_ip = peer.split(":")[0] if peer else ""
+            if peer_ip not in ("127.0.0.1", "::1", "[::1]"):
+                await self._send_http_error(writer, 403, "Forbidden")
+                return
+            body = b'{"ok":true}'
+            await self._send_http_response(
+                writer, 200, "OK", "application/json; charset=utf-8", body
+            )
+            if self._stop_event is not None:
+                self._stop_event.set()
             return
 
         if method != "GET":
@@ -557,38 +589,49 @@ class MCOCPadServer:
 
     async def run(self, open_pair_page: bool = False) -> None:
         self._loop = asyncio.get_running_loop()
-        server = await asyncio.start_server(self.handle_client, self.host, self.port)
+        pair_url = f"http://localhost:{self.port}/pair"
+        try:
+            server = await asyncio.start_server(self.handle_client, self.host, self.port)
+        except OSError:
+            # Server is likely already running on this port — just open the pairing page cleanly
+            logger.info("Port %d already in use; opening existing pairing page.", self.port)
+            if open_pair_page or IS_FROZEN:
+                self._open_browser(pair_url)
+            return
 
         info = self.get_server_info()
         lan_url = info["url"]
-        pair_url = info["pair_url"]
 
         print("\n" + "=" * 62)
         print("  MCOC PAD — Marvel Contest of Champions 手機手掣伺服器")
         print("=" * 62)
         print(f"  手機連線網址 (同一個 Wi-Fi) :  {lan_url}")
-        print(f"  MacBook 配對 / QR Code 頁面 :  {pair_url}")
-        print(f"  鍵盤引擎                   :  {info['backend']}")
+        print(f"  電腦配對 / QR Code 頁面    :  {pair_url}")
+        print(f"  系統 / 鍵盤引擎            :  {info['platform']} / {info['backend']}")
 
         trusted = info["accessibility_trusted"]
         if trusted is True:
             print("  macOS 輔助使用權限          :  已開啟 (可以操作 BlueStacks)")
         elif trusted is False:
+            target_app = "MCOC Pad" if IS_FROZEN else "終端機 (Terminal)"
             print("  macOS 輔助使用權限          :  [未開啟!] 請到 系統設定 -> 隱私權與安全性 -> 輔助使用")
-            print("                                 勾選「終端機 (Terminal)」後重新啟動本程式。")
-        else:
-            print("  macOS 輔助使用權限          :  模擬測試模式 (非 macOS)")
+            print(f"                                 勾選「{target_app}」後重新啟動本程式。")
+            if IS_FROZEN and sys.platform == "darwin":
+                try:
+                    subprocess.Popen(
+                        ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
+                    )
+                except Exception:
+                    pass
 
         print("=" * 62)
-        print("  按 Ctrl+C 停止伺服器\n")
+        print("  按 Ctrl+C 或喺配對頁面按「結束程式」停止伺服器\n")
 
-        if open_pair_page and sys.platform == "darwin":
-            try:
-                subprocess.Popen(["open", pair_url])
-            except Exception:
-                pass
+        if open_pair_page or IS_FROZEN:
+            self._open_browser(pair_url)
 
         stop_event = asyncio.Event()
+        self._stop_event = stop_event
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
                 self._loop.add_signal_handler(sig, stop_event.set)
@@ -603,10 +646,25 @@ class MCOCPadServer:
         self.keyboard.release_all()
         logger.info("Server stopped cleanly.")
 
+    @staticmethod
+    def _open_browser(url: str) -> None:
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", url])
+            elif sys.platform == "win32":
+                os.startfile(url)  # type: ignore[attr-defined]
+            else:
+                webbrowser.open(url)
+        except Exception:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="MCOC Pad — Phone Controller Server for BlueStacks on MacBook"
+        description="MCOC Pad — Phone Controller Server for BlueStacks on Windows & macOS"
     )
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
@@ -618,13 +676,19 @@ def main() -> None:
     parser.add_argument(
         "--open-pair",
         action="store_true",
-        help="Automatically open the QR pairing & BlueStacks guide page on macOS",
+        help="Automatically open the QR pairing & BlueStacks guide page",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser even in packaged app mode",
     )
     args = parser.parse_args()
 
+    open_pair = (args.open_pair or IS_FROZEN) and not args.no_browser
     app = MCOCPadServer(host=args.host, port=args.port, dry_run=args.dry_run)
     try:
-        asyncio.run(app.run(open_pair_page=args.open_pair))
+        asyncio.run(app.run(open_pair_page=open_pair))
     except KeyboardInterrupt:
         pass
 
