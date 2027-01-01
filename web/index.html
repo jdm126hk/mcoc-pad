@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -294,10 +294,10 @@
 
             <div class="setting-row">
               <div class="setting-info">
-                <span class="setting-label">0ms 極速招架（關閉 = 26ms 防誤擋閃避）</span>
-                <span class="setting-desc">建議保持關閉，閃不可格擋必殺唔會先出格擋；開啟則左區一掂即刻格擋</span>
+                <span class="setting-label">0ms 極速招架（預設開啟，Parry 最快）</span>
+                <span class="setting-desc">左區一掂第 0 毫秒即刻格擋搶 Parry；關閉則改用 26ms 防誤擋模式</span>
               </div>
-              <button id="opt-instant-parry" class="toggle-switch" role="switch" aria-checked="false" type="button"></button>
+              <button id="opt-instant-parry" class="toggle-switch" role="switch" aria-checked="true" type="button"></button>
             </div>
 
             <div class="setting-row">
@@ -353,6 +353,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>

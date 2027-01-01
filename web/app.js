@@ -17,7 +17,7 @@
     swipeDist: 24,          // px (snappy swipe while forgiving thumb wobble on Hold)
     heavyMs: 160,           // ms hold before Heavy Charge activates
     tapMs: 38,              // ms pulse sent to BlueStacks
-    instantParry: false,    // false = 26ms Smart Parry (prevents accidental block frame before Dex)
+    instantParry: true,     // 0ms Block on left touchstart for razor-sharp Parry timing
     haptics: true,
     sound: false,
   };
@@ -44,6 +44,7 @@
   let ws = null;
   let reconnectTimer = null;
   let pingTimer = null;
+  let keepaliveTimer = null;
   let wakeLock = null;
   let audioCtx = null;
   let lastTouchActivityAt = 0;
@@ -79,7 +80,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v3");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v4");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -87,7 +88,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v3", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v4", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -167,8 +168,10 @@
 
   function sendActionDown(action) {
     sendWS({ t: "down", a: action });
-    triggerFeedback(action);
-    pushCombo(action);
+    requestAnimationFrame(() => {
+      triggerFeedback(action);
+      pushCombo(action);
+    });
   }
 
   function sendActionUp(action) {
@@ -177,8 +180,10 @@
 
   function sendActionTap(action) {
     sendWS({ t: "tap", a: action, ms: prefs.tapMs });
-    triggerFeedback(action);
-    pushCombo(action);
+    requestAnimationFrame(() => {
+      triggerFeedback(action);
+      pushCombo(action);
+    });
   }
 
   function connectWS() {
@@ -207,6 +212,7 @@
     });
 
     ws.addEventListener("message", (event) => {
+      if (event.data === '{"t":"k"}') return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.t === "pong" && typeof msg.ts === "number") {
@@ -243,13 +249,23 @@
     stopPingLoop();
     const doPing = () => sendWS({ t: "ping", ts: performance.now() });
     doPing();
-    pingTimer = setInterval(doPing, 2500);
+    pingTimer = setInterval(doPing, 1200);
+    // Keep iOS/Android Wi-Fi radio permanently in Active mode (prevents 20-40ms Power-Save wake-up jitter before Parry!)
+    keepaliveTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN && !document.hidden) {
+        ws.send('{"t":"k"}');
+      }
+    }, 80);
   }
 
   function stopPingLoop() {
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
+    }
+    if (keepaliveTimer) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
     }
   }
 
@@ -408,6 +424,8 @@
     startY: 0,
     trail: [],
     isBlocking: false,
+    blockStartedAt: 0,
+    minReleaseTimer: null,
     swiped: false,
     blockDelayTimer: null,
   };
@@ -416,6 +434,10 @@
     if (leftTouch.blockDelayTimer) {
       clearTimeout(leftTouch.blockDelayTimer);
       leftTouch.blockDelayTimer = null;
+    }
+    if (leftTouch.minReleaseTimer) {
+      clearTimeout(leftTouch.minReleaseTimer);
+      leftTouch.minReleaseTimer = null;
     }
     if (leftTouch.isBlocking) {
       sendActionUp("block");
@@ -431,6 +453,11 @@
   function startLeftInput(id, clientX, clientY) {
     if (leftTouch.id !== null) return;
     const now = performance.now();
+    if (leftTouch.minReleaseTimer) {
+      clearTimeout(leftTouch.minReleaseTimer);
+      leftTouch.minReleaseTimer = null;
+    }
+
     leftTouch.id = id;
     leftTouch.startX = clientX;
     leftTouch.startY = clientY;
@@ -438,16 +465,19 @@
     leftTouch.swiped = false;
     leftTouch.isBlocking = false;
 
-    positionRing(ringLeft, padLeft, clientX, clientY, true, false);
-
     if (prefs.instantParry) {
+      // CRITICAL PATH: Send Block packet FIRST before any DOM layout/reflow (0ms Parry!)
       leftTouch.isBlocking = true;
+      leftTouch.blockStartedAt = now;
       sendActionDown("block");
+      positionRing(ringLeft, padLeft, clientX, clientY, true, false);
       flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
     } else {
+      positionRing(ringLeft, padLeft, clientX, clientY, true, false);
       leftTouch.blockDelayTimer = setTimeout(() => {
         if (leftTouch.id === id && !leftTouch.swiped) {
           leftTouch.isBlocking = true;
+          leftTouch.blockStartedAt = performance.now();
           sendActionDown("block");
           flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
         }
@@ -520,11 +550,26 @@
       leftTouch.blockDelayTimer = null;
     }
     if (leftTouch.isBlocking) {
-      sendActionUp("block");
-      leftTouch.isBlocking = false;
-      clearZoneVisual(padLeft, labelLeft);
+      const heldFor = performance.now() - leftTouch.blockStartedAt;
+      const minParryHoldMs = 65;
+      if (heldFor < minParryHoldMs) {
+        // Ensure ultra-brief Parry taps stay held long enough for BlueStacks to register cleanly
+        const remaining = Math.ceil(minParryHoldMs - heldFor);
+        leftTouch.minReleaseTimer = setTimeout(() => {
+          leftTouch.minReleaseTimer = null;
+          if (leftTouch.id === null && leftTouch.isBlocking) {
+            sendActionUp("block");
+            leftTouch.isBlocking = false;
+            clearZoneVisual(padLeft, labelLeft);
+          }
+        }, remaining);
+      } else {
+        sendActionUp("block");
+        leftTouch.isBlocking = false;
+        clearZoneVisual(padLeft, labelLeft);
+      }
     } else if (!leftTouch.swiped) {
-      // Quick tap on Left side (<26ms) still triggers a brief Block/Parry tap!
+      // Quick tap on Left side (<26ms when Smart Parry is active) still fires a clean Parry tap
       sendActionTap("block");
       flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 140);
     }

@@ -436,6 +436,10 @@ class MCOCPadServer:
     ) -> None:
         msg_type = msg.get("t")
 
+        if msg_type == "k":
+            await ws.send_text('{"t":"k"}')
+            return
+
         if msg_type == "ping":
             await ws.send_json({"t": "pong", "ts": msg.get("ts", 0)})
             return
