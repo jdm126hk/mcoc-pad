@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -67,21 +67,22 @@
           <!-- Left Defense Zone -->
           <div id="pad-left" class="touch-zone" data-zone="left">
             <div class="zone-header">
-              <span class="zone-title">防守區 · DEFENSE</span>
+              <span class="zone-title">防守 / 移動區 · LEFT</span>
               <div class="zone-keys">
                 <span class="key-badge">格擋 <b data-bind="block">A</b></span>
                 <span class="key-badge">後撤 <b data-bind="dex">S</b></span>
+                <span class="key-badge">衝刺 <b data-bind="medium">L</b></span>
               </div>
             </div>
 
             <div class="zone-guide">
               <div class="gesture-row">
-                <span class="gesture-arrow">←</span>
-                <span>向左掃：後撤閃避 (DEX)</span>
+                <span class="gesture-arrow">⇄</span>
+                <span>左掃：閃避 (DEX) · 右掃：衝刺中擊 (M)</span>
               </div>
               <div class="gesture-row">
                 <span class="gesture-arrow">●</span>
-                <span>按住：格擋 / 招架 (PARRY)</span>
+                <span>按住：格擋 (PARRY)（格擋中可直掃閃避／衝刺）</span>
               </div>
             </div>
 
@@ -112,22 +113,23 @@
           <!-- Right Offense Zone -->
           <div id="pad-right" class="touch-zone" data-zone="right">
             <div class="zone-header">
-              <span class="zone-title">攻擊區 · OFFENSE</span>
+              <span class="zone-title">攻擊 / 移動區 · RIGHT</span>
               <div class="zone-keys">
                 <span class="key-badge">輕 <b data-bind="light">J</b></span>
                 <span class="key-badge">重 <b data-bind="heavy">K</b></span>
                 <span class="key-badge">中 <b data-bind="medium">L</b></span>
+                <span class="key-badge">退 <b data-bind="dex">S</b></span>
               </div>
             </div>
 
             <div class="zone-guide">
               <div class="gesture-row">
-                <span class="gesture-arrow">→</span>
-                <span>向右掃：衝刺 / 中擊 (M)</span>
+                <span class="gesture-arrow">⇄</span>
+                <span>左掃：閃避 (DEX) · 右掃：衝刺中擊 (M)</span>
               </div>
               <div class="gesture-row">
                 <span class="gesture-arrow">◎</span>
-                <span>輕點：輕擊 (L) · 長按：重擊 (H)</span>
+                <span>輕點：輕擊 (L) · 長按：蓄力重擊 (H)</span>
               </div>
             </div>
 
@@ -351,6 +353,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>

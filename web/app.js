@@ -319,6 +319,7 @@
     sendWS({ t: "release_all" });
     resetLeftZone();
     resetRightZone();
+    blockButtonHeld = false;
     activeButtonTouches.clear();
     activeMouseButton = null;
     document.querySelectorAll(".pressed").forEach((el) => el.classList.remove("pressed"));
@@ -405,7 +406,7 @@
     id: null,
     startX: 0,
     startY: 0,
-    startTime: 0,
+    trail: [],
     isBlocking: false,
     swiped: false,
     blockDelayTimer: null,
@@ -421,6 +422,7 @@
       leftTouch.isBlocking = false;
     }
     leftTouch.id = null;
+    leftTouch.trail = [];
     leftTouch.swiped = false;
     positionRing(ringLeft, padLeft, 0, 0, false);
     clearZoneVisual(padLeft, labelLeft);
@@ -428,10 +430,11 @@
 
   function startLeftInput(id, clientX, clientY) {
     if (leftTouch.id !== null) return;
+    const now = performance.now();
     leftTouch.id = id;
     leftTouch.startX = clientX;
     leftTouch.startY = clientY;
-    leftTouch.startTime = performance.now();
+    leftTouch.trail = [{ x: clientX, y: clientY, t: now }];
     leftTouch.swiped = false;
     leftTouch.isBlocking = false;
 
@@ -457,12 +460,28 @@
     positionRing(ringLeft, padLeft, clientX, clientY, true, false);
     if (leftTouch.swiped) return;
 
-    const dx = clientX - leftTouch.startX;
-    const dy = clientY - leftTouch.startY;
-    const elapsed = performance.now() - leftTouch.startTime;
+    const now = performance.now();
+    // Keep a rolling 180ms window (always retaining at least 1 resting anchor point)
+    // so slow thumb drift while blocking never false-triggers, while any sudden left flick
+    // after holding Block for ANY duration triggers Dex immediately!
+    while (leftTouch.trail.length > 1 && now - leftTouch.trail[0].t > 180) {
+      leftTouch.trail.shift();
+    }
+    const ref = leftTouch.trail[0] || { x: leftTouch.startX, y: leftTouch.startY };
+    leftTouch.trail.push({ x: clientX, y: clientY, t: now });
 
-    // Swipe Left -> Dexterity / Dash Back (0.55 ratio supports natural thumb-arc swipes)
-    if (dx <= -prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55 && elapsed <= 260) {
+    const dx = clientX - ref.x;
+    const dy = clientY - ref.y;
+
+    // Horizontal swipe on Left Zone (works both from rest AND directly out of Hold Block!)
+    if (Math.abs(dx) >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
+      const isLeftSwipe = dx < 0;
+      const action = isLeftSwipe ? "dex" : "medium";
+      const stateClass = isLeftSwipe ? "state-dex" : "state-medium";
+      const streakColor = isLeftSwipe
+        ? "linear-gradient(90deg, rgba(45,212,191,0.2), #14b8a6)"
+        : "linear-gradient(90deg, rgba(248,113,113,0.2), #ef4444)";
+
       leftTouch.swiped = true;
       if (leftTouch.blockDelayTimer) {
         clearTimeout(leftTouch.blockDelayTimer);
@@ -478,18 +497,19 @@
       const rect = padLeft.getBoundingClientRect();
       spawnSwipeStreak(
         fxLeft,
-        leftTouch.startX - rect.left,
-        leftTouch.startY - rect.top,
+        ref.x - rect.left,
+        ref.y - rect.top,
         clientX - rect.left,
         clientY - rect.top,
-        "linear-gradient(90deg, rgba(45,212,191,0.2), #14b8a6)"
+        streakColor
       );
       if (wasBlocking) {
-        setTimeout(() => sendActionTap("dex"), 10);
+        // 15ms (~1 frame at 60fps) gap so BlueStacks cleanly finishes releasing Block before executing Swipe
+        setTimeout(() => sendActionTap(action), 15);
       } else {
-        sendActionTap("dex");
+        sendActionTap(action);
       }
-      flashZone(padLeft, labelLeft, "state-dex", ACTION_META.dex.label, 220);
+      flashZone(padLeft, labelLeft, stateClass, ACTION_META[action].label, 220);
     }
   }
 
@@ -614,12 +634,31 @@
     const dx = clientX - rightTouch.startX;
     const dy = clientY - rightTouch.startY;
 
-    // Swipe Right -> Medium Attack / Dash Forward
-    if (dx >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
+    // Horizontal swipe on Right Zone: Swipe Right -> Medium/Dash, Swipe Left -> Dex/Dash Back
+    if (Math.abs(dx) >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
+      const isLeftSwipe = dx < 0;
+      const action = isLeftSwipe ? "dex" : "medium";
+      const stateClass = isLeftSwipe ? "state-dex" : "state-medium";
+      const streakColor = isLeftSwipe
+        ? "linear-gradient(90deg, rgba(45,212,191,0.2), #14b8a6)"
+        : "linear-gradient(90deg, rgba(248,113,113,0.2), #ef4444)";
+
       rightTouch.swiped = true;
       if (rightTouch.heavyTimer) {
         clearTimeout(rightTouch.heavyTimer);
         rightTouch.heavyTimer = null;
+      }
+
+      // If Left thumb is currently holding Block, cleanly release Block before firing Swipe
+      let releasedBlock = false;
+      if (leftTouch.isBlocking) {
+        sendActionUp("block");
+        leftTouch.isBlocking = false;
+        clearZoneVisual(padLeft, labelLeft);
+        releasedBlock = true;
+      } else if (leftTouch.blockDelayTimer) {
+        clearTimeout(leftTouch.blockDelayTimer);
+        leftTouch.blockDelayTimer = null;
       }
 
       const rect = padRight.getBoundingClientRect();
@@ -629,10 +668,14 @@
         rightTouch.startY - rect.top,
         clientX - rect.left,
         clientY - rect.top,
-        "linear-gradient(90deg, rgba(248,113,113,0.2), #ef4444)"
+        streakColor
       );
-      sendActionTap("medium");
-      flashZone(padRight, labelRight, "state-medium", ACTION_META.medium.label, 220);
+      if (releasedBlock) {
+        setTimeout(() => sendActionTap(action), 15);
+      } else {
+        sendActionTap(action);
+      }
+      flashZone(padRight, labelRight, stateClass, ACTION_META[action].label, 220);
     }
   }
 
@@ -709,8 +752,22 @@
   const activeButtonTouches = new Map();
   let activeMouseButton = null;
 
+  let blockButtonHeld = false;
+
   function pressActionButton(btn, action, mode) {
     btn.classList.add("pressed");
+    if (action === "block" && mode === "hold") {
+      blockButtonHeld = true;
+      sendActionDown(action);
+      return;
+    }
+    if (action === "dex" && blockButtonHeld) {
+      // Allow pressing Dex directly while holding Block button in Arcade Mode
+      sendActionUp("block");
+      blockButtonHeld = false;
+      setTimeout(() => sendActionTap("dex"), 15);
+      return;
+    }
     if (mode === "hold") {
       sendActionDown(action);
     } else {
@@ -720,6 +777,13 @@
 
   function releaseActionButton(btn, action, mode) {
     btn.classList.remove("pressed");
+    if (action === "block" && mode === "hold") {
+      if (blockButtonHeld) {
+        blockButtonHeld = false;
+        sendActionUp(action);
+      }
+      return;
+    }
     if (mode === "hold") {
       sendActionUp(action);
     }
