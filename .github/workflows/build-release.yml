@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to create or update (e.g. v1.0.0)"
+        description: "Release tag to create or update (e.g. v1.0.2)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.2"
 
 permissions:
   contents: write
@@ -56,51 +56,49 @@ jobs:
           path: MCOC-Pad-Windows.zip
 
   build-macos:
-    name: Build macOS (${{ matrix.label }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            label: AppleSilicon
-            artifact_name: MCOC-Pad-macOS-AppleSilicon.zip
-          - os: macos-15-intel
-            label: Intel
-            artifact_name: MCOC-Pad-macOS-Intel.zip
-    runs-on: ${{ matrix.os }}
+    name: Build macOS Universal (M1-M4 + Intel Native)
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Install Universal2 Python 3.12 (arm64 + x86_64)
+        run: |
+          curl -sSL "https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg" -o /tmp/python-universal2.pkg
+          sudo installer -pkg /tmp/python-universal2.pkg -target /
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 --version
+          lipo -info /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
 
       - name: Run unit tests
-        run: python3 -m unittest -v test_server.py
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m unittest -v test_server.py
 
       - name: Install PyInstaller
-        run: python3 -m pip install --upgrade pip pyinstaller
+        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m pip install --upgrade pip pyinstaller
 
-      - name: Build MCOC Pad.app
+      - name: Build Native Universal2 MCOC Pad.app (arm64 + x86_64)
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed \
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/pyinstaller \
+            --noconfirm --clean --onedir --windowed \
+            --target-arch universal2 \
             --name "MCOC Pad" \
             --osx-bundle-identifier "com.jdm126hk.mcocpad" \
             --add-data "web:web" \
             server.py
+          lipo -info "dist/MCOC Pad.app/Contents/MacOS/MCOC Pad"
           codesign --force --deep --sign - "dist/MCOC Pad.app"
 
-      - name: Package macOS ZIP
+      - name: Package macOS Universal ZIP
         run: |
-          ditto -c -k --sequesterRsrc --keepParent "dist/MCOC Pad.app" "${{ matrix.artifact_name }}"
+          ditto -c -k --sequesterRsrc --keepParent "dist/MCOC Pad.app" "MCOC-Pad-macOS-Universal.zip"
+          cp "MCOC-Pad-macOS-Universal.zip" "MCOC-Pad-macOS-AppleSilicon.zip"
 
-      - name: Upload macOS artifact
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MCOC-Pad-macOS-${{ matrix.label }}
-          path: ${{ matrix.artifact_name }}
+          name: MCOC-Pad-macOS
+          path: |
+            MCOC-Pad-macOS-Universal.zip
+            MCOC-Pad-macOS-AppleSilicon.zip
 
   publish-release:
     name: Publish GitHub Release
@@ -128,12 +126,14 @@ jobs:
           直接下載對應系統嘅壓縮檔解壓即用，**完全唔使裝 Python、唔使開終端機**！
 
           ### 下載揀邊個？
-          - **Windows 電腦**：下載 **`MCOC-Pad-Windows.zip`** ➔ 解壓後雙擊 **`MCOC_Pad.exe`**
-          - **MacBook (M1 / M2 / M3 / M4 晶片)**：下載 **`MCOC-Pad-macOS-AppleSilicon.zip`** ➔ 解壓後雙擊 **`MCOC Pad.app`**
-          - **MacBook (舊款 Intel 晶片)**：下載 **`MCOC-Pad-macOS-Intel.zip`** ➔ 解壓後雙擊 **`MCOC Pad.app`**
+          - **MacBook（M1 / M2 / M3 / M4 原生 + Intel 通用版）**：下載 **`MCOC-Pad-macOS-Universal.zip`** ➔ 解壓後雙擊 **`MCOC Pad.app`**
+          - **Windows 10 / 11**：下載 **`MCOC-Pad-Windows.zip`** ➔ 解壓後雙擊 **`MCOC_Pad.exe`**
+
+          ### 預設鍵位（已針對 MCOC 優化）
+          - 格擋 / 招架：**`S`** · 後撤閃避：**`A`** · 輕擊：**`J`** · 中擊衝刺：**`D`** · 重擊：**`K`** · SP 必殺：**`SPACE`** · 聖物：**`R`** · 暫停：**`P`**
 
           ### 第一次打開小提示
-          - **macOS**：如提示「無法驗證開發者」，去 **系統設定 → 隱私權與安全性 → 按「仍要打開」** 一次即可；另外記住喺「輔助使用」勾選 **MCOC Pad**。
+          - **macOS**：如提示「無法驗證開發者」，按「完成」➔ 去 **系統設定 → 隱私權與安全性 → 最底按「仍要打開」** 一次；另外喺 **輔助使用** 勾選 **`MCOC Pad`**（如由舊版更新，請先按左下角減號 `−` 刪走舊紀錄再按 `+` 加返新版並重開）。
           - **Windows**：如彈出 SmartScreen 提示，按 **「其他資訊 → 仍要執行」**；防火牆提示請按 **允許私人網路存取**。
           - **手機端**：零安裝！同一個 Wi-Fi 掃描畫面上嘅 QR Code，iPhone 建議 Safari 分享 →「加入主畫面」變全螢幕無網址列 App。
           EOF
@@ -143,7 +143,7 @@ jobs:
             gh release edit "$TAG" --notes-file notes.md --repo "${{ github.repository }}"
           else
             gh release create "$TAG" artifacts/*.zip \
-              --title "MCOC Pad $TAG (Windows & macOS)" \
+              --title "MCOC Pad $TAG (Windows & macOS Universal)" \
               --notes-file notes.md \
               --repo "${{ github.repository }}"
           fi
