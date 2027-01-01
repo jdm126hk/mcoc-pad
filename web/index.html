@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -69,9 +69,9 @@
             <div class="zone-header">
               <span class="zone-title">防守 / 移動區 · LEFT</span>
               <div class="zone-keys">
-                <span class="key-badge">格擋 <b data-bind="block">A</b></span>
-                <span class="key-badge">後撤 <b data-bind="dex">S</b></span>
-                <span class="key-badge">衝刺 <b data-bind="medium">L</b></span>
+                <span class="key-badge">格擋 <b data-bind="block">S</b></span>
+                <span class="key-badge">後撤 <b data-bind="dex">A</b></span>
+                <span class="key-badge">衝刺 <b data-bind="medium">D</b></span>
               </div>
             </div>
 
@@ -117,8 +117,8 @@
               <div class="zone-keys">
                 <span class="key-badge">輕 <b data-bind="light">J</b></span>
                 <span class="key-badge">重 <b data-bind="heavy">K</b></span>
-                <span class="key-badge">中 <b data-bind="medium">L</b></span>
-                <span class="key-badge">退 <b data-bind="dex">S</b></span>
+                <span class="key-badge">中 <b data-bind="medium">D</b></span>
+                <span class="key-badge">退 <b data-bind="dex">A</b></span>
               </div>
             </div>
 
@@ -155,7 +155,7 @@
               <button id="btn-dex" class="pad-key key-dex" type="button" data-action="dex" data-mode="tap">
                 <div class="pad-key-top">
                   <span class="pad-key-tag">SWIPE ←</span>
-                  <span class="pad-key-binding" data-bind="dex">S</span>
+                  <span class="pad-key-binding" data-bind="dex">A</span>
                 </div>
                 <div>
                   <div class="pad-key-title">後撤閃避</div>
@@ -166,7 +166,7 @@
               <button id="btn-block" class="pad-key key-block" type="button" data-action="block" data-mode="hold">
                 <div class="pad-key-top">
                   <span class="pad-key-tag">HOLD</span>
-                  <span class="pad-key-binding" data-bind="block">A</span>
+                  <span class="pad-key-binding" data-bind="block">S</span>
                 </div>
                 <div>
                   <div class="pad-key-title">格擋招架</div>
@@ -209,7 +209,7 @@
               <button id="btn-medium" class="pad-key key-medium" type="button" data-action="medium" data-mode="tap">
                 <div class="pad-key-top">
                   <span class="pad-key-tag">SWIPE →</span>
-                  <span class="pad-key-binding" data-bind="medium">L</span>
+                  <span class="pad-key-binding" data-bind="medium">D</span>
                 </div>
                 <div>
                   <div class="pad-key-title">中擊 / 衝刺</div>
@@ -338,22 +338,22 @@
         <div id="tab-guide" class="tab-panel">
           <div class="guide-diagram" aria-label="BlueStacks 按鍵擺位示意圖">
             <div class="guide-half">
-              <span class="guide-pill">Tap 點擊：格擋 (<b data-bind="block">A</b>)</span>
-              <span class="guide-pill">← Swipe 左掃：後撤 (<b data-bind="dex">S</b>)</span>
+              <span class="guide-pill">Tap 點擊：格擋 (<b data-bind="block">S</b>)</span>
+              <span class="guide-pill">← Swipe 左掃：後撤 (<b data-bind="dex">A</b>)</span>
               <span class="guide-pill" style="position:absolute;bottom:8px;left:8px;">SP (<b data-bind="sp">SPACE</b>) · 聖物 (<b data-bind="relic">R</b>)</span>
             </div>
             <div class="guide-half">
               <span class="guide-pill">Tap 點擊：輕擊 (<b data-bind="light">J</b>)</span>
               <span class="guide-pill">Tap 點擊：重擊 (<b data-bind="heavy">K</b>)</span>
-              <span class="guide-pill">Swipe → 右掃：中擊 (<b data-bind="medium">L</b>)</span>
+              <span class="guide-pill">Swipe → 右掃：中擊 (<b data-bind="medium">D</b>)</span>
               <span class="guide-pill" style="position:absolute;top:8px;right:8px;">暫停 (<b data-bind="pause">P</b>)</span>
             </div>
           </div>
           <ol class="guide-steps">
             <li>在電腦開啟 <strong>BlueStacks</strong> 並進入 MCOC 戰鬥（或練習模式）。</li>
             <li>打開 BlueStacks 側邊欄嘅 <strong>遊戲操控（Controls Editor）</strong>。</li>
-            <li><strong>左半畫面</strong>：拖一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="block">A</strong>（按住就會持續格擋／招架）；拖一個 <strong>向左 Swipe 滑動</strong> 綁定 <strong data-bind="dex">S</strong>。</li>
-            <li><strong>右半畫面</strong>：放一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="light">J</strong>（輕點=輕擊、長按=重擊）；再拖一個 <strong>向右 Swipe 滑動</strong> 綁定 <strong data-bind="medium">L</strong>（衝刺中擊）。</li>
+            <li><strong>左半畫面</strong>：拖一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="block">S</strong>（按住就會持續格擋／招架）；拖一個 <strong>向左 Swipe 滑動</strong> 綁定 <strong data-bind="dex">A</strong>。</li>
+            <li><strong>右半畫面</strong>：放一個 <strong>Tap 點擊</strong> 綁定 <strong data-bind="light">J</strong>（輕點=輕擊、長按=重擊）；再拖一個 <strong>向右 Swipe 滑動</strong> 綁定 <strong data-bind="medium">D</strong>（衝刺中擊）。</li>
             <li>喺左下角 <strong>必殺技槽</strong> 放 Tap 綁定 <strong data-bind="sp">SPACE</strong>，<strong>聖物掣</strong> 放 Tap 綁定 <strong data-bind="relic">R</strong>，按儲存就搞掂！</li>
           </ol>
         </div>
@@ -361,6 +361,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

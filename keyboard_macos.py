@@ -116,11 +116,11 @@ WINDOWS_EXTENDED_KEYS: set[str] = {"left", "up", "right", "down"}
 
 # Default BlueStacks keybindings tailored for Marvel Contest of Champions
 DEFAULT_KEYMAP: dict[str, str] = {
-    "block": "a",     # Hold left screen -> Block / Parry
-    "dex": "s",       # Swipe left -> Dash Back / Dexterity
+    "block": "s",     # Hold left screen -> Block / Parry
+    "dex": "a",       # Swipe left -> Dash Back / Dexterity
     "light": "j",     # Tap right screen -> Light Attack
     "heavy": "k",     # Hold right screen -> Heavy Attack
-    "medium": "l",    # Swipe right -> Medium Attack / Dash Forward
+    "medium": "d",    # Swipe right -> Medium Attack / Dash Forward
     "sp": "space",    # Tap Special Attack bar -> SP1 / SP2 / SP3
     "relic": "r",     # Tap Relic / Striker button
     "pause": "p",     # Tap Pause button

@@ -33,11 +33,11 @@
   // State
   let prefs = loadPrefs();
   let keymap = {
-    block: "a",
-    dex: "s",
+    block: "s",
+    dex: "a",
     light: "j",
     heavy: "k",
-    medium: "l",
+    medium: "d",
     sp: "space",
     relic: "r",
     pause: "p",
