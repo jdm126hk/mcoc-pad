@@ -526,7 +526,8 @@ class MCOCPadServer:
             f"HTTP/1.1 {status} {reason}\r\n"
             f"Content-Type: {content_type}\r\n"
             f"Content-Length: {len(body)}\r\n"
-            "Cache-Control: no-cache\r\n"
+            "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"
+            "Pragma: no-cache\r\n"
             "Connection: close\r\n"
             "\r\n"
         )

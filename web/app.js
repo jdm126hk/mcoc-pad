@@ -254,7 +254,7 @@
   }
 
   // =========================================================================
-  // iOS SAFARI ZOOM, PINCH & LONG-PRESS CALLOUT LOCK
+  // iOS SAFARI ZOOM, PINCH & LONG-PRESS CALLOUT LOCK (BULLETPROOF)
   // =========================================================================
   ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
     document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
@@ -262,25 +262,48 @@
   document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
   document.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  // Prevent double-tap zoom anywhere outside modal (including top-bar rapid taps)
+  // Unconditionally block native browser touch gestures across the entire combat deck
+  // (including gaps, padding, and borders between zones/buttons)
+  const deckArea = document.querySelector(".deck-area");
+  if (deckArea) {
+    ["touchstart", "touchmove", "touchend", "touchcancel"].forEach((evt) => {
+      deckArea.addEventListener(
+        evt,
+        (e) => {
+          if (!settingsModal.classList.contains("open")) {
+            e.preventDefault();
+          }
+        },
+        { passive: false }
+      );
+    });
+  }
+
+  // Block multi-finger pinch zoom & rapid double-tap zoom anywhere outside modal
   let lastDocTouchEnd = 0;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      if (!settingsModal.classList.contains("open") && e.touches.length > 1) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
   document.addEventListener(
     "touchend",
     (e) => {
       if (settingsModal.classList.contains("open")) return;
       const now = performance.now();
-      if (now - lastDocTouchEnd <= 400) {
-        // Only suppress default zoom on non-top-bar or rapid double taps
-        if (!e.target.closest(".top-bar")) {
-          e.preventDefault();
-        }
+      if (now - lastDocTouchEnd <= 450 && !e.target.closest(".top-bar button")) {
+        e.preventDefault();
       }
       lastDocTouchEnd = now;
     },
     { passive: false }
   );
 
-  // Prevent two-finger pinch zoom anywhere on document
   document.addEventListener(
     "touchmove",
     (e) => {
