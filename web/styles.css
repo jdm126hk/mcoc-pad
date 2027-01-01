@@ -1,0 +1,1028 @@
+/* MCOC Pad — Tactile Carbon & Brushed Aluminum Fighting Controller Stylesheet */
+
+:root {
+  --bg-chassis: #0e1014;
+  --bg-deck: #151921;
+  --bg-surface: #1c222d;
+  --bg-surface-raised: #242b38;
+  --bg-inset: #0b0d11;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --specular-top: rgba(255, 255, 255, 0.14);
+
+  --text-primary: #eef2f6;
+  --text-secondary: #9aa5b5;
+  --text-muted: #647082;
+
+  /* Semantic MCOC combat colors */
+  --c-block: #2563eb;
+  --c-block-press: #1d4ed8;
+  --c-dex: #0d9488;
+  --c-dex-press: #0f766e;
+  --c-light: #d97706;
+  --c-light-press: #b45309;
+  --c-medium: #dc2626;
+  --c-medium-press: #b91c1c;
+  --c-heavy: #ca8a04;
+  --c-heavy-press: #a16207;
+  --c-sp: #16a34a;
+  --c-sp-press: #15803d;
+  --c-relic: #b45309;
+  --c-relic-press: #92400e;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang HK", "Noto Sans TC", "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-chassis);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* Main App Shell */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  padding-top: var(--safe-top);
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+  padding-bottom: var(--safe-bottom);
+  background:
+    radial-gradient(ellipse 100% 60% at 50% 0%, rgba(255, 255, 255, 0.035), transparent 65%),
+    var(--bg-chassis);
+}
+
+/* Top Telemetry & Control Bar */
+.top-bar {
+  flex: 0 0 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  background: linear-gradient(180deg, #191e27 0%, #12161d 100%);
+  border-bottom: 1px solid var(--border-subtle);
+  z-index: 20;
+}
+
+.top-left, .top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  transition: background-color 150ms ease;
+}
+
+.status-chip.connected .status-dot {
+  background: #22c55e;
+}
+
+.status-chip.connecting .status-dot {
+  background: #eab308;
+}
+
+.ping-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Live Combo / Action History Strip */
+.combo-ticker {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 0 6px;
+}
+
+.combo-placeholder {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.combo-pill {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  animation: pill-pop 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.combo-pill[data-action="block"] { background: rgba(37, 99, 235, 0.28); color: #93c5fd; }
+.combo-pill[data-action="dex"]   { background: rgba(13, 148, 136, 0.28); color: #5eead4; }
+.combo-pill[data-action="light"] { background: rgba(217, 119, 6, 0.28); color: #fcd34d; }
+.combo-pill[data-action="medium"]{ background: rgba(220, 38, 38, 0.28); color: #fca5a5; }
+.combo-pill[data-action="heavy"] { background: rgba(202, 138, 4, 0.32); color: #fde047; }
+.combo-pill[data-action="sp"]    { background: rgba(22, 163, 74, 0.32); color: #86efac; }
+.combo-pill[data-action="relic"] { background: rgba(180, 83, 9, 0.32); color: #fdba74; }
+
+@keyframes pill-pop {
+  from { transform: scale(0.8); opacity: 0.3; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* Segmented Mode Switcher */
+.mode-switch {
+  display: inline-flex;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 2px;
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+  white-space: nowrap;
+}
+
+.mode-btn.active {
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 var(--specular-top), 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+}
+
+/* Main Deck Area */
+.deck-area {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.controller-view {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: 10px;
+}
+
+.controller-view.active {
+  display: flex;
+}
+
+/* =====================================================================
+   MODE 1: NATIVE TOUCH & SWIPE MODE (MCOC Phone Touch Mirror)
+   ===================================================================== */
+
+.touch-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+}
+
+.touch-zone {
+  position: relative;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, #191e27 0%, #13171f 100%);
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -10px 26px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 16px;
+  touch-action: none;
+  transition: background 90ms ease, border-color 90ms ease;
+}
+
+.touch-zone.state-block {
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.30) 0%, rgba(23, 37, 84, 0.45) 100%);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+.touch-zone.state-dex {
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.38) 0%, rgba(19, 23, 31, 0.95) 85%);
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.touch-zone.state-light {
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.28) 0%, rgba(19, 23, 31, 0.95) 100%);
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.touch-zone.state-medium {
+  background: linear-gradient(270deg, rgba(220, 38, 38, 0.38) 0%, rgba(19, 23, 31, 0.95) 85%);
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.touch-zone.state-heavy {
+  background: radial-gradient(circle at center, rgba(202, 138, 4, 0.38) 0%, rgba(19, 23, 31, 0.95) 80%);
+  border-color: rgba(250, 204, 21, 0.5);
+}
+
+.zone-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.zone-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.zone-keys {
+  display: flex;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.key-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.zone-guide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  padding: 20px;
+  text-align: center;
+  transition: opacity 80ms ease;
+}
+
+.touch-zone.state-block .zone-guide,
+.touch-zone.state-dex .zone-guide,
+.touch-zone.state-light .zone-guide,
+.touch-zone.state-medium .zone-guide,
+.touch-zone.state-heavy .zone-guide {
+  opacity: 0.08;
+}
+
+.gesture-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(238, 242, 246, 0.68);
+}
+
+.gesture-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.zone-feedback-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.92);
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+  transition: opacity 70ms ease, transform 90ms ease;
+}
+
+.zone-feedback-label.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* Visual Touch & Swipe Trail Layer */
+.touch-fx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+
+.touch-ring {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  margin-left: -36px;
+  margin-top: -36px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+  transform: scale(0.75);
+  opacity: 0;
+  transition: opacity 80ms ease, transform 120ms ease, border-color 80ms ease;
+}
+
+.touch-ring.active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.touch-ring.charging {
+  border-color: #facc15;
+  background: rgba(250, 204, 21, 0.22);
+  transform: scale(1.38);
+  transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 80ms ease;
+}
+
+.swipe-streak {
+  position: absolute;
+  height: 6px;
+  border-radius: 999px;
+  transform-origin: left center;
+  pointer-events: none;
+  opacity: 0.9;
+  animation: streak-fade 240ms ease-out forwards;
+}
+
+@keyframes streak-fade {
+  from { opacity: 0.95; }
+  to { opacity: 0; }
+}
+
+/* Floating Special / Relic / Pause Buttons inside Touch Mode */
+.floating-actions-left {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.floating-actions-left > button,
+.floating-pause-btn {
+  pointer-events: auto;
+}
+
+.sp-fab {
+  min-width: 112px;
+  height: 54px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, #1b8f47 0%, #146c35 100%);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 5px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 60ms ease, filter 60ms ease;
+}
+
+.sp-fab.pressed {
+  transform: translateY(2px) scale(0.97);
+  filter: brightness(1.18);
+}
+
+.relic-fab {
+  min-width: 82px;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, #b45d12 0%, #86420b 100%);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 5px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 60ms ease, filter 60ms ease;
+}
+
+.relic-fab.pressed {
+  transform: translateY(2px) scale(0.97);
+  filter: brightness(1.18);
+}
+
+.fab-main {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+
+.fab-sub {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.82;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.floating-pause-btn {
+  align-self: flex-end;
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 18, 24, 0.82);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  z-index: 10;
+}
+
+.floating-pause-btn.pressed {
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  transform: scale(0.95);
+}
+
+/* =====================================================================
+   MODE 2: ARCADE / HITBOX BUTTON MODE (0ms Dedicated Keycaps)
+   ===================================================================== */
+
+.arcade-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+}
+
+.arcade-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: linear-gradient(180deg, #161a22 0%, #11141b 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.arcade-primary-row {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-height: 0;
+}
+
+.arcade-secondary-row {
+  flex: 0 0 64px;
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 10px;
+}
+
+.arcade-side-right .arcade-primary-row {
+  grid-template-columns: 1fr 1fr;
+}
+
+.arcade-side-right .arcade-secondary-row {
+  grid-template-columns: 1.7fr 0.8fr;
+}
+
+/* Physical Keycap Button Styling */
+.pad-key {
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 12px 14px;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  text-align: left;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -4px 0 rgba(0, 0, 0, 0.34),
+    0 6px 16px rgba(0, 0, 0, 0.38);
+  transition: transform 45ms ease, box-shadow 45ms ease, filter 45ms ease;
+}
+
+.pad-key.pressed {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.45),
+    0 1px 4px rgba(0, 0, 0, 0.35);
+  filter: brightness(1.16);
+}
+
+.pad-key-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pad-key-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.82;
+}
+
+.pad-key-binding {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.pad-key-title {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+}
+
+.pad-key-sub {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.82;
+  margin-top: 2px;
+}
+
+.pad-key.compact {
+  flex-direction: row;
+  align-items: center;
+  padding: 8px 14px;
+}
+
+.pad-key.compact .pad-key-title {
+  font-size: 16px;
+}
+
+/* Color themes for physical keycaps */
+.key-dex {
+  background: linear-gradient(180deg, #0f9d90 0%, #0b6f67 100%);
+}
+.key-block {
+  background: linear-gradient(180deg, #2b6bf0 0%, #1d4bb8 100%);
+}
+.key-light {
+  background: linear-gradient(180deg, #de830d 0%, #a95d07 100%);
+}
+.key-medium {
+  background: linear-gradient(180deg, #df3232 0%, #a91d1d 100%);
+}
+.key-heavy {
+  background: linear-gradient(180deg, #cc9108 0%, #946605 100%);
+}
+.key-sp {
+  background: linear-gradient(180deg, #199e4b 0%, #127035 100%);
+}
+.key-relic {
+  background: linear-gradient(180deg, #b85c14 0%, #833f0b 100%);
+}
+.key-pause {
+  background: linear-gradient(180deg, #2c3444 0%, #1f2531 100%);
+}
+
+/* =====================================================================
+   SETTINGS & BLUESTACKS GUIDE MODAL
+   ===================================================================== */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 8, 12, 0.78);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  z-index: 100;
+}
+
+.modal-backdrop.open {
+  display: flex;
+}
+
+.modal-sheet {
+  width: min(640px, 100%);
+  max-height: min(92dvh, 520px);
+  background: #161b23;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #1b212b;
+}
+
+.modal-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.tab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--bg-surface-raised);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.tab-panel {
+  display: none;
+}
+
+.tab-panel.active {
+  display: block;
+}
+
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-deck);
+  border: 1px solid var(--border-subtle);
+}
+
+.setting-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.setting-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.setting-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.range-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  min-width: 48px;
+  text-align: right;
+}
+
+input[type="range"] {
+  width: 120px;
+  accent-color: #2563eb;
+}
+
+.toggle-switch {
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: #30394a;
+  position: relative;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.toggle-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 140ms ease;
+}
+
+.toggle-switch[aria-checked="true"] {
+  background: #2563eb;
+}
+
+.toggle-switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+}
+
+/* Keymap Editor Grid */
+.keymap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.keymap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-deck);
+  border: 1px solid var(--border-subtle);
+}
+
+.keymap-select {
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.modal-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.btn-secondary {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+/* BlueStacks Guide Schematic inside Modal */
+.guide-diagram {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 220px;
+  margin: 0 auto 14px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1b2230 0%, #11151e 100%);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.guide-half {
+  position: relative;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+
+.guide-half:first-child {
+  border-right: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+.guide-pill {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.guide-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.guide-steps strong {
+  color: var(--text-primary);
+}
+
+/* Portrait Orientation Hint Banner */
+.portrait-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #272013;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (orientation: portrait) and (max-width: 640px) {
+  .portrait-banner:not(.dismissed) {
+    display: flex;
+  }
+  .touch-split,
+  .arcade-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .keymap-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 430px) {
+  .top-bar {
+    flex-basis: 38px;
+  }
+  .arcade-secondary-row {
+    flex-basis: 50px;
+  }
+  .pad-key-title {
+    font-size: 18px;
+  }
+  .sp-fab, .relic-fab {
+    height: 46px;
+  }
+}

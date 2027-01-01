@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCOC Pad — MacBook 配對與 BlueStacks 設定中心</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <style>
+    :root {
+      --bg: #0f1217;
+      --card: #171c25;
+      --card-inner: #11151d;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #eef2f6;
+      --muted: #94a0b2;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --accent: #2563eb;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang HK", "Noto Sans TC", sans-serif;
+      --mono: "SF Mono", ui-monospace, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(ellipse 90% 50% at 50% 0%, rgba(255,255,255,0.03), transparent 70%), var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      padding: 28px 20px 48px;
+    }
+
+    .container {
+      max-width: 1020px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand img {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 20px;
+    }
+
+    @media (max-width: 820px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 14px 36px rgba(0,0,0,0.35);
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .qr-box {
+      width: 240px;
+      height: 240px;
+      margin: 10px auto 14px;
+      padding: 10px;
+      background: #ffffff;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .qr-box svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    .url-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 13px;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+
+    .btn-copy {
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: #232a37;
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .hint-text {
+      margin: 12px 0 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    .alert-box {
+      display: none;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .alert-box.show { display: block; }
+
+    /* Live Monitor Key Grid */
+    .monitor-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 560px) {
+      .monitor-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .mon-tile {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: transform 60ms ease, background-color 80ms ease, border-color 80ms ease;
+    }
+
+    .mon-tile.active {
+      background: #1d4ed8;
+      border-color: #60a5fa;
+      transform: scale(0.97);
+    }
+
+    .mon-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .mon-tile.active .mon-name { color: #dbeafe; }
+
+    .mon-key {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    /* BlueStacks Blueprint */
+    .bs-blueprint {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+
+    .bs-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .bs-col-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .bs-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #171d28;
+      font-size: 12px;
+    }
+
+    .bs-kbd {
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: #0b0e14;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-weight: 700;
+      color: #fde047;
+      text-transform: uppercase;
+    }
+
+    .steps {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    .steps strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <img src="/icon.svg" alt="MCOC Pad" />
+        <div>
+          <h1>MCOC Pad · MacBook 配對中心</h1>
+          <p class="subtitle">用手機觸控滑動 (Swipe) 與低延遲按鍵操控 BlueStacks Marvel Contest of Champions</p>
+        </div>
+      </div>
+
+      <div class="badges">
+        <div class="badge">
+          <span id="dot-conn" class="dot warn"></span>
+          <span id="txt-conn">等待手機連線</span>
+        </div>
+        <div class="badge">
+          <span id="dot-perm" class="dot"></span>
+          <span id="txt-perm">檢查輔助使用權限中...</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="perm-alert" class="alert-box">
+      <strong>需要開啟 macOS 輔助使用權限（只需設定一次）：</strong><br />
+      請打開 <strong>系統設定 → 隱私權與安全性 → 輔助使用</strong>，將 <strong>終端機（Terminal）</strong>（或你執行本程式的 App）開啟，然後重新啟動 MCOC Pad，BlueStacks 先可以收到手機傳送嘅按鍵。
+    </div>
+
+    <div class="grid-2">
+      <!-- Left: QR Code Pairing Card -->
+      <section class="card">
+        <h2>1. 手機掃描 QR Code 連線</h2>
+        <div id="qr-box" class="qr-box">載入中...</div>
+        <div class="url-box">
+          <span id="lan-url">http://...</span>
+          <button id="btn-copy" class="btn-copy" type="button">複製</button>
+        </div>
+        <p class="hint-text">
+          確保手機同 MacBook 連住<strong>同一個 Wi-Fi</strong>。<br />
+          iPhone 用 Safari 開啟後撳 <strong>分享 → 加入主畫面</strong>，之後就可以全螢幕橫向當獨立 App 使用！
+        </p>
+      </section>
+
+      <!-- Right: Live Input Monitor + BlueStacks Mapping Guide -->
+      <section class="card">
+        <h2>2. 即時訊號測試（手機一掃一撳就會着燈）</h2>
+        <div id="monitor-grid" class="monitor-grid"></div>
+
+        <h2>3. BlueStacks 遊戲操控（Controls Editor）擺位對照</h2>
+        <div class="bs-blueprint">
+          <div class="bs-col">
+            <div class="bs-col-title">畫面左半邊（防守）</div>
+            <div class="bs-row"><span>Tap 點擊：按住格擋 / 招架</span><span class="bs-kbd" data-key="block">A</span></div>
+            <div class="bs-row"><span>Swipe ← 向左掃：後撤閃避</span><span class="bs-kbd" data-key="dex">S</span></div>
+            <div class="bs-row"><span>Tap 左下角：SP 必殺技</span><span class="bs-kbd" data-key="sp">SPACE</span></div>
+            <div class="bs-row"><span>Tap 左下旁：聖物 / 援護</span><span class="bs-kbd" data-key="relic">R</span></div>
+          </div>
+          <div class="bs-col">
+            <div class="bs-col-title">畫面右半邊（攻擊）</div>
+            <div class="bs-row"><span>Tap 點擊：輕擊 L</span><span class="bs-kbd" data-key="light">J</span></div>
+            <div class="bs-row"><span>Tap 點擊：長按蓄力重擊 H</span><span class="bs-kbd" data-key="heavy">K</span></div>
+            <div class="bs-row"><span>Swipe → 向右掃：衝刺 / 中擊 M</span><span class="bs-kbd" data-key="medium">L</span></div>
+            <div class="bs-row"><span>Tap 右上 / 頂部：暫停</span><span class="bs-kbd" data-key="pause">P</span></div>
+          </div>
+        </div>
+
+        <ol class="steps">
+          <li>開啟 BlueStacks 並進入 MCOC，按右側工具欄的 <strong>遊戲操控 → 操控編輯器（Controls Editor）</strong>。</li>
+          <li>依上表喺左、右畫面放好對應嘅 <strong>Tap 點擊</strong> 同 <strong>Swipe 滑動</strong> 控制點，並按 <strong>儲存</strong>。</li>
+          <li>保持 BlueStacks 視窗在最前面，就可以用手機直接 <strong>Swipe / Parry / 連招</strong> 啦！（鍵位隨時可喺手機右上角齒輪自訂）</li>
+        </ol>
+      </section>
+    </div>
+  </div>
+
+  <script src="/qr.js"></script>
+  <script>
+    (() => {
+      const LABELS = {
+        block: "格擋 / 招架",
+        dex: "後撤閃避 ←",
+        light: "輕擊 L",
+        medium: "中擊 / 衝刺 →",
+        heavy: "重擊 H",
+        sp: "SP 必殺",
+        relic: "聖物",
+        pause: "暫停",
+      };
+
+      const qrBox = document.getElementById("qr-box");
+      const lanUrlEl = document.getElementById("lan-url");
+      const btnCopy = document.getElementById("btn-copy");
+      const dotConn = document.getElementById("dot-conn");
+      const txtConn = document.getElementById("txt-conn");
+      const dotPerm = document.getElementById("dot-perm");
+      const txtPerm = document.getElementById("txt-perm");
+      const permAlert = document.getElementById("perm-alert");
+      const monitorGrid = document.getElementById("monitor-grid");
+
+      let keymap = {};
+      const tileTimers = {};
+
+      function renderMonitor() {
+        monitorGrid.innerHTML = "";
+        Object.entries(LABELS).forEach(([action, name]) => {
+          const tile = document.createElement("div");
+          tile.className = "mon-tile";
+          tile.id = `mon-${action}`;
+          tile.innerHTML = `<span class="mon-name">${name}</span><span class="mon-key">${(keymap[action] || "-").toUpperCase()}</span>`;
+          monitorGrid.appendChild(tile);
+        });
+
+        document.querySelectorAll("[data-key]").forEach((el) => {
+          const a = el.dataset.key;
+          if (keymap[a]) el.textContent = keymap[a].toUpperCase();
+        });
+      }
+
+      function updateStatus(controllers, trusted, backend) {
+        if (controllers > 0) {
+          dotConn.className = "dot ok";
+          txtConn.textContent = `已連線 ${controllers} 部手機`;
+        } else {
+          dotConn.className = "dot warn";
+          txtConn.textContent = "等待手機連線";
+        }
+
+        if (trusted === true) {
+          dotPerm.className = "dot ok";
+          txtPerm.textContent = "macOS 輔助使用權限已開啟";
+          permAlert.classList.remove("show");
+        } else if (trusted === false) {
+          dotPerm.className = "dot err";
+          txtPerm.textContent = "未開啟 macOS 輔助使用權限";
+          permAlert.classList.add("show");
+        } else {
+          dotPerm.className = "dot ok";
+          txtPerm.textContent = `引擎：${backend || "測試模式"}`;
+          permAlert.classList.remove("show");
+        }
+      }
+
+      function lightUp(action, kind) {
+        const tile = document.getElementById(`mon-${action}`);
+        if (!tile) return;
+        if (tileTimers[action]) clearTimeout(tileTimers[action]);
+
+        if (kind === "up") {
+          tile.classList.remove("active");
+          return;
+        }
+        tile.classList.add("active");
+        if (kind === "tap") {
+          tileTimers[action] = setTimeout(() => tile.classList.remove("active"), 180);
+        }
+      }
+
+      async function init() {
+        const res = await fetch("/api/info");
+        const info = await res.json();
+        keymap = info.keymap || {};
+        renderMonitor();
+        updateStatus(info.controllers || 0, info.accessibility_trusted, info.backend);
+
+        lanUrlEl.textContent = info.url;
+        try {
+          qrBox.innerHTML = window.MCOCQR.renderSVG(info.url);
+        } catch (err) {
+          qrBox.textContent = info.url;
+        }
+
+        btnCopy.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(info.url);
+            btnCopy.textContent = "已複製";
+            setTimeout(() => (btnCopy.textContent = "複製"), 1400);
+          } catch (_) {}
+        });
+
+        connectMonitorWS(info.backend);
+      }
+
+      function connectMonitorWS(backend) {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(`${proto}//${location.host}/ws?role=monitor`);
+        ws.addEventListener("message", (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.t === "hello" || msg.t === "status") {
+              if (msg.keymap) {
+                keymap = msg.keymap;
+                renderMonitor();
+              }
+              updateStatus(msg.controllers || 0, msg.accessibility_trusted, msg.backend || backend);
+            } else if (msg.t === "keymap_sync" && msg.keymap) {
+              keymap = msg.keymap;
+              renderMonitor();
+            } else if (msg.t === "event") {
+              lightUp(msg.action, msg.kind);
+            }
+          } catch (_) {}
+        });
+        ws.addEventListener("close", () => setTimeout(() => connectMonitorWS(backend), 1500));
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

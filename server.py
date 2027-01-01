@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""
+MCOC Pad — Zero-dependency MacBook Companion Server for Marvel Contest of Champions.
+
+Serves the Mobile Controller PWA and handles ultra-low-latency RFC 6455 WebSocket
+connections on a single port (default 8765), injecting native macOS keyboard events
+via CoreGraphics (Quartz) for BlueStacks Air / BlueStacks.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import mimetypes
+import platform
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import parse_qs, urlparse
+
+from keyboard_macos import (
+    DEFAULT_KEYMAP,
+    MACOS_KEYCODES,
+    BaseKeyboardBackend,
+    create_keyboard_backend,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+KEYMAP_PATH = BASE_DIR / "keymap.json"
+
+WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+MIME_OVERRIDES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("mcoc_pad.server")
+
+
+def get_lan_ip() -> str:
+    """Detect the primary LAN IPv4 address of this machine without sending traffic."""
+    candidates = [("8.8.8.8", 80), ("10.255.255.255", 1)]
+    for host, port in candidates:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect((host, port))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        except OSError:
+            continue
+        finally:
+            sock.close()
+    return "127.0.0.1"
+
+
+def load_keymap() -> dict[str, str]:
+    keymap = dict(DEFAULT_KEYMAP)
+    if KEYMAP_PATH.exists():
+        try:
+            saved = json.loads(KEYMAP_PATH.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for action, key in saved.items():
+                    if action in DEFAULT_KEYMAP and isinstance(key, str):
+                        norm = key.strip().lower()
+                        if norm in MACOS_KEYCODES:
+                            keymap[action] = norm
+        except Exception as exc:
+            logger.warning("Failed reading %s (%s); using defaults.", KEYMAP_PATH.name, exc)
+    return keymap
+
+
+def save_keymap(keymap: dict[str, str]) -> None:
+    try:
+        KEYMAP_PATH.write_text(
+            json.dumps(keymap, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.warning("Could not persist keymap.json: %s", exc)
+
+
+class WebSocketConnection:
+    """Minimal, spec-compliant RFC 6455 WebSocket wrapper over asyncio streams."""
+
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        role: str,
+        peer: str,
+    ) -> None:
+        self.reader = reader
+        self.writer = writer
+        self.role = role
+        self.peer = peer
+        self.closed = False
+        self._transport_closed = False
+        self._send_lock = asyncio.Lock()
+
+    async def send_text(self, text: str) -> None:
+        if self.closed:
+            return
+        await self._send_frame(0x1, text.encode("utf-8"))
+
+    async def send_json(self, payload: dict[str, Any]) -> None:
+        await self.send_text(json.dumps(payload, separators=(",", ":")))
+
+    async def send_pong(self, payload: bytes) -> None:
+        if self.closed:
+            return
+        await self._send_frame(0xA, payload)
+
+    async def _send_frame(self, opcode: int, payload: bytes) -> None:
+        header = bytearray()
+        header.append(0x80 | (opcode & 0x0F))
+        length = len(payload)
+        if length < 126:
+            header.append(length)
+        elif length < 65536:
+            header.append(126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(127)
+            header.extend(struct.pack("!Q", length))
+
+        async with self._send_lock:
+            if self.closed:
+                return
+            try:
+                self.writer.write(bytes(header) + payload)
+                await self.writer.drain()
+            except (ConnectionError, OSError):
+                self.closed = True
+
+    async def recv_text(self) -> Optional[str]:
+        """Reads the next complete text message, answering pings automatically."""
+        fragments: list[bytes] = []
+        while not self.closed:
+            try:
+                first_two = await self.reader.readexactly(2)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                self.closed = True
+                return None
+
+            b1, b2 = first_two[0], first_two[1]
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            masked = bool(b2 & 0x80)
+            length = b2 & 0x7F
+
+            try:
+                if length == 126:
+                    length = struct.unpack("!H", await self.reader.readexactly(2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+
+                if length > 1_048_576:  # 1 MiB safety cap
+                    await self.close()
+                    return None
+
+                mask_key = await self.reader.readexactly(4) if masked else b""
+                data = await self.reader.readexactly(length) if length else b""
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                self.closed = True
+                return None
+
+            if masked and data:
+                data = bytes(b ^ mask_key[i & 3] for i, b in enumerate(data))
+
+            if opcode == 0x8:  # Close
+                await self.close()
+                return None
+            if opcode == 0x9:  # Ping
+                await self.send_pong(data)
+                continue
+            if opcode == 0xA:  # Pong
+                continue
+
+            if opcode in (0x1, 0x0):  # Text or Continuation
+                fragments.append(data)
+                if fin:
+                    try:
+                        return b"".join(fragments).decode("utf-8")
+                    except UnicodeDecodeError:
+                        return None
+            else:
+                # Ignore unsupported binary frames cleanly
+                continue
+        return None
+
+    async def close(self) -> None:
+        was_closed = self.closed
+        self.closed = True
+        if not was_closed:
+            try:
+                self.writer.write(b"\x88\x00")
+                await self.writer.drain()
+            except Exception:
+                pass
+        if not self._transport_closed:
+            self._transport_closed = True
+            try:
+                self.writer.close()
+                await self.writer.wait_closed()
+            except Exception:
+                pass
+
+
+class MCOCPadServer:
+    """HTTP + WebSocket server bridging mobile MCOC controller to macOS Quartz."""
+
+    def __init__(self, host: str, port: int, dry_run: bool = False) -> None:
+        self.host = host
+        self.port = port
+        self.keymap: dict[str, str] = load_keymap()
+        self.controllers: set[WebSocketConnection] = set()
+        self.monitors: set[WebSocketConnection] = set()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self.keyboard: BaseKeyboardBackend = create_keyboard_backend(
+            dry_run=dry_run,
+            on_event=self._on_keyboard_event,
+        )
+
+    def _on_keyboard_event(self, kind: str, action: str, key: str) -> None:
+        if not self.monitors or self._loop is None:
+            return
+        payload = {
+            "t": "event",
+            "kind": kind,
+            "action": action,
+            "key": key,
+            "ts": int(time.time() * 1000),
+        }
+        self._loop.create_task(self._broadcast(self.monitors, payload))
+
+    async def _broadcast(
+        self, clients: set[WebSocketConnection], payload: dict[str, Any]
+    ) -> None:
+        if not clients:
+            return
+        dead: list[WebSocketConnection] = []
+        for ws in list(clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            clients.discard(ws)
+
+    def get_server_info(self) -> dict[str, Any]:
+        lan_ip = get_lan_ip()
+        return {
+            "ip": lan_ip,
+            "port": self.port,
+            "url": f"http://{lan_ip}:{self.port}",
+            "pair_url": f"http://localhost:{self.port}/pair",
+            "platform": platform.system(),
+            "backend": self.keyboard.backend_name,
+            "accessibility_trusted": self.keyboard.is_accessibility_trusted(),
+            "controllers": len(self.controllers),
+            "keymap": dict(self.keymap),
+            "available_keys": sorted(MACOS_KEYCODES.keys()),
+        }
+
+    async def handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+
+        peer_info = writer.get_extra_info("peername")
+        peer = f"{peer_info[0]}:{peer_info[1]}" if peer_info else "unknown"
+
+        try:
+            request_line_raw = await asyncio.wait_for(reader.readline(), timeout=10.0)
+        except (asyncio.TimeoutError, ConnectionError, OSError):
+            writer.close()
+            return
+
+        if not request_line_raw:
+            writer.close()
+            return
+
+        try:
+            request_line = request_line_raw.decode("iso-8859-1").strip()
+            parts = request_line.split(" ")
+            if len(parts) < 2:
+                await self._send_http_error(writer, 400, "Bad Request")
+                return
+            method, raw_target = parts[0], parts[1]
+        except Exception:
+            await self._send_http_error(writer, 400, "Bad Request")
+            return
+
+        headers: dict[str, str] = {}
+        while True:
+            try:
+                line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+            except (asyncio.TimeoutError, ConnectionError, OSError):
+                writer.close()
+                return
+            if not line or line in (b"\r\n", b"\n"):
+                break
+            decoded = line.decode("iso-8859-1").strip()
+            if ":" in decoded:
+                k, v = decoded.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+
+        parsed = urlparse(raw_target)
+        path = parsed.path
+
+        # WebSocket upgrade check
+        if (
+            path == "/ws"
+            and headers.get("upgrade", "").lower() == "websocket"
+            and "sec-websocket-key" in headers
+        ):
+            qs = parse_qs(parsed.query)
+            role = qs.get("role", ["controller"])[0]
+            await self._handle_websocket(reader, writer, headers, role, peer)
+            return
+
+        if method != "GET":
+            await self._send_http_error(writer, 405, "Method Not Allowed")
+            return
+
+        if path == "/api/info":
+            body = json.dumps(self.get_server_info(), ensure_ascii=False).encode("utf-8")
+            await self._send_http_response(
+                writer, 200, "OK", "application/json; charset=utf-8", body
+            )
+            return
+
+        await self._serve_static(writer, path)
+
+    async def _handle_websocket(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        headers: dict[str, str],
+        role: str,
+        peer: str,
+    ) -> None:
+        ws_key = headers["sec-websocket-key"]
+        accept = base64.b64encode(
+            hashlib.sha1((ws_key + WS_MAGIC_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+
+        handshake = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n"
+            "\r\n"
+        )
+        writer.write(handshake.encode("ascii"))
+        await writer.drain()
+
+        ws = WebSocketConnection(reader, writer, role=role, peer=peer)
+        is_monitor = role == "monitor"
+        group = self.monitors if is_monitor else self.controllers
+        group.add(ws)
+
+        logger.info("%s connected from %s (controllers=%d)", role.capitalize(), peer, len(self.controllers))
+
+        try:
+            # Send initial handshake state
+            await ws.send_json(
+                {
+                    "t": "hello",
+                    "keymap": dict(self.keymap),
+                    "backend": self.keyboard.backend_name,
+                    "accessibility_trusted": self.keyboard.is_accessibility_trusted(),
+                    "controllers": len(self.controllers),
+                }
+            )
+            await self._broadcast_status()
+
+            while True:
+                msg_text = await ws.recv_text()
+                if msg_text is None:
+                    break
+                try:
+                    msg = json.loads(msg_text)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(msg, dict):
+                    await self._dispatch_ws_message(ws, msg)
+        finally:
+            group.discard(ws)
+            await ws.close()
+            if not is_monitor:
+                # Safety: never leave a key stuck down if the phone disconnects
+                self.keyboard.release_all()
+            logger.info("%s disconnected (%s)", role.capitalize(), peer)
+            await self._broadcast_status()
+
+    async def _broadcast_status(self) -> None:
+        payload = {
+            "t": "status",
+            "controllers": len(self.controllers),
+            "accessibility_trusted": self.keyboard.is_accessibility_trusted(),
+            "keymap": dict(self.keymap),
+        }
+        await self._broadcast(self.monitors, payload)
+
+    async def _dispatch_ws_message(
+        self, ws: WebSocketConnection, msg: dict[str, Any]
+    ) -> None:
+        msg_type = msg.get("t")
+
+        if msg_type == "ping":
+            await ws.send_json({"t": "pong", "ts": msg.get("ts", 0)})
+            return
+
+        if msg_type == "release_all":
+            self.keyboard.release_all()
+            return
+
+        if msg_type == "keymap":
+            new_map = msg.get("map")
+            if isinstance(new_map, dict):
+                updated = False
+                for action, key in new_map.items():
+                    if action in DEFAULT_KEYMAP and isinstance(key, str):
+                        norm = self.keyboard.normalize_key(key)
+                        if norm:
+                            self.keymap[action] = norm
+                            updated = True
+                if updated:
+                    save_keymap(self.keymap)
+                    sync_payload = {"t": "keymap_sync", "keymap": dict(self.keymap)}
+                    await self._broadcast(self.controllers, sync_payload)
+                    await self._broadcast(self.monitors, sync_payload)
+                    logger.info("Updated keymap: %s", self.keymap)
+            return
+
+        if msg_type == "reset_keymap":
+            self.keymap = dict(DEFAULT_KEYMAP)
+            save_keymap(self.keymap)
+            sync_payload = {"t": "keymap_sync", "keymap": dict(self.keymap)}
+            await self._broadcast(self.controllers, sync_payload)
+            await self._broadcast(self.monitors, sync_payload)
+            logger.info("Reset keymap to MCOC defaults.")
+            return
+
+        action = msg.get("a")
+        if not isinstance(action, str):
+            return
+
+        key = self.keymap.get(action)
+        if not key:
+            return
+
+        if msg_type == "down":
+            self.keyboard.key_down(key, action=action)
+        elif msg_type == "up":
+            self.keyboard.key_up(key, action=action)
+        elif msg_type == "tap":
+            duration = int(msg.get("ms", 42))
+            self.keyboard.key_tap(key, action=action, duration_ms=duration)
+
+    async def _serve_static(self, writer: asyncio.StreamWriter, path: str) -> None:
+        if path in ("/", "/index.html"):
+            rel = "index.html"
+        elif path in ("/pair", "/pair/"):
+            rel = "pair.html"
+        else:
+            rel = path.lstrip("/")
+
+        target = (WEB_DIR / rel).resolve()
+        try:
+            target.relative_to(WEB_DIR.resolve())
+        except ValueError:
+            await self._send_http_error(writer, 403, "Forbidden")
+            return
+
+        if not target.is_file():
+            await self._send_http_error(writer, 404, "Not Found")
+            return
+
+        content_type = MIME_OVERRIDES.get(target.suffix.lower())
+        if not content_type:
+            guessed, _ = mimetypes.guess_type(target.name)
+            content_type = guessed or "application/octet-stream"
+
+        body = target.read_bytes()
+        await self._send_http_response(writer, 200, "OK", content_type, body)
+
+    async def _send_http_response(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        reason: str,
+        content_type: str,
+        body: bytes,
+    ) -> None:
+        header = (
+            f"HTTP/1.1 {status} {reason}\r\n"
+            f"Content-Type: {content_type}\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            "Cache-Control: no-cache\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+        )
+        try:
+            writer.write(header.encode("ascii") + body)
+            await writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+    async def _send_http_error(
+        self, writer: asyncio.StreamWriter, status: int, reason: str
+    ) -> None:
+        body = f"{status} {reason}\n".encode("utf-8")
+        await self._send_http_response(
+            writer, status, reason, "text/plain; charset=utf-8", body
+        )
+
+    async def run(self, open_pair_page: bool = False) -> None:
+        self._loop = asyncio.get_running_loop()
+        server = await asyncio.start_server(self.handle_client, self.host, self.port)
+
+        info = self.get_server_info()
+        lan_url = info["url"]
+        pair_url = info["pair_url"]
+
+        print("\n" + "=" * 62)
+        print("  MCOC PAD — Marvel Contest of Champions 手機手掣伺服器")
+        print("=" * 62)
+        print(f"  手機連線網址 (同一個 Wi-Fi) :  {lan_url}")
+        print(f"  MacBook 配對 / QR Code 頁面 :  {pair_url}")
+        print(f"  鍵盤引擎                   :  {info['backend']}")
+
+        trusted = info["accessibility_trusted"]
+        if trusted is True:
+            print("  macOS 輔助使用權限          :  已開啟 (可以操作 BlueStacks)")
+        elif trusted is False:
+            print("  macOS 輔助使用權限          :  [未開啟!] 請到 系統設定 -> 隱私權與安全性 -> 輔助使用")
+            print("                                 勾選「終端機 (Terminal)」後重新啟動本程式。")
+        else:
+            print("  macOS 輔助使用權限          :  模擬測試模式 (非 macOS)")
+
+        print("=" * 62)
+        print("  按 Ctrl+C 停止伺服器\n")
+
+        if open_pair_page and sys.platform == "darwin":
+            try:
+                subprocess.Popen(["open", pair_url])
+            except Exception:
+                pass
+
+        stop_event = asyncio.Event()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self._loop.add_signal_handler(sig, stop_event.set)
+            except NotImplementedError:
+                pass
+
+        async with server:
+            await stop_event.wait()
+            for ws in list(self.controllers | self.monitors):
+                await ws.close()
+
+        self.keyboard.release_all()
+        logger.info("Server stopped cleanly.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="MCOC Pad — Phone Controller Server for BlueStacks on MacBook"
+    )
+    parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Log key events without sending OS keystrokes",
+    )
+    parser.add_argument(
+        "--open-pair",
+        action="store_true",
+        help="Automatically open the QR pairing & BlueStacks guide page on macOS",
+    )
+    args = parser.parse_args()
+
+    app = MCOCPadServer(host=args.host, port=args.port, dry_run=args.dry_run)
+    try:
+        asyncio.run(app.run(open_pair_page=args.open_pair))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

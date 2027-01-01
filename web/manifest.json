@@ -1,0 +1,18 @@
+{
+  "name": "MCOC Pad — 手機戰鬥手掣",
+  "short_name": "MCOC Pad",
+  "description": "專為 MacBook BlueStacks Marvel Contest of Champions 設計的低延遲觸控滑動與按鍵手掣",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0e1014",
+  "theme_color": "#0e1014",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
