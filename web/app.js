@@ -2,11 +2,11 @@
   "use strict";
 
   const ACTION_META = {
-    block:  { name: "格擋 / 招架", short: "PARRY", label: "格擋 BLOCK" },
+    block:  { name: "格擋 / 招架", short: "PARRY", label: "格擋中 BLOCK" },
     dex:    { name: "後撤閃避",   short: "DEX ←", label: "← 閃避 DEX" },
     light:  { name: "輕擊 L",     short: "L",     label: "輕擊 L" },
     medium: { name: "中擊 / 衝刺", short: "M →",  label: "中擊 M →" },
-    heavy:  { name: "蓄力重擊 H", short: "HEAVY", label: "重擊 HEAVY" },
+    heavy:  { name: "蓄力重擊 H", short: "HEAVY", label: "蓄力重擊 HEAVY" },
     sp:     { name: "SP 必殺技",  short: "SP",    label: "SP 必殺" },
     relic:  { name: "聖物 / 援護", short: "RELIC", label: "聖物 RELIC" },
     pause:  { name: "暫停",       short: "PAUSE", label: "暫停" },
@@ -14,10 +14,10 @@
 
   const DEFAULT_PREFS = {
     mode: "touch",          // "touch" | "buttons"
-    swipeDist: 20,          // px (tuned for ultra-snappy direct screen swipes)
-    heavyMs: 180,           // ms hold before Heavy Charge activates
+    swipeDist: 24,          // px (snappy swipe while forgiving thumb wobble on Hold)
+    heavyMs: 160,           // ms hold before Heavy Charge activates
     tapMs: 38,              // ms pulse sent to BlueStacks
-    instantParry: false,    // false = 26ms Smart Parry (prevents accidental block frame before Dex on unblockables)
+    instantParry: false,    // false = 26ms Smart Parry (prevents accidental block frame before Dex)
     haptics: true,
     sound: false,
   };
@@ -46,6 +46,7 @@
   let pingTimer = null;
   let wakeLock = null;
   let audioCtx = null;
+  let lastTouchActivityAt = 0;
   const comboHistory = [];
 
   // DOM References
@@ -78,7 +79,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v2");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v3");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -86,7 +87,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v2", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v3", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -252,23 +253,51 @@
     }
   }
 
-  // Prevent iOS Safari scroll/back-swipe gesture latency on the combat deck
-  const deckArea = document.querySelector(".deck-area");
-  if (deckArea) {
-    deckArea.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!settingsModal.classList.contains("open")) e.preventDefault();
-      },
-      { passive: false }
-    );
-  }
+  // =========================================================================
+  // iOS SAFARI ZOOM, PINCH & LONG-PRESS CALLOUT LOCK
+  // =========================================================================
+  ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
+    document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+  });
+  document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Prevent double-tap zoom anywhere outside modal (including top-bar rapid taps)
+  let lastDocTouchEnd = 0;
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      if (settingsModal.classList.contains("open")) return;
+      const now = performance.now();
+      if (now - lastDocTouchEnd <= 400) {
+        // Only suppress default zoom on non-top-bar or rapid double taps
+        if (!e.target.closest(".top-bar")) {
+          e.preventDefault();
+        }
+      }
+      lastDocTouchEnd = now;
+    },
+    { passive: false }
+  );
+
+  // Prevent two-finger pinch zoom anywhere on document
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!settingsModal.classList.contains("open")) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
 
   // Safety: Release all held keys when tab hides or blurs
   function releaseAllSafely() {
     sendWS({ t: "release_all" });
     resetLeftZone();
     resetRightZone();
+    activeButtonTouches.clear();
+    activeMouseButton = null;
     document.querySelectorAll(".pressed").forEach((el) => el.classList.remove("pressed"));
   }
 
@@ -338,11 +367,19 @@
     ringEl.classList.toggle("charging", charging);
   }
 
+  function findTouchById(touchList, id) {
+    for (let i = 0; i < touchList.length; i++) {
+      if (touchList[i].identifier === id) return touchList[i];
+    }
+    return null;
+  }
+
   // =========================================================================
   // LEFT TOUCH ZONE: BLOCK / PARRY (Hold) + DEX / DASH BACK (Swipe Left)
+  // Uses native TouchEvents on mobile (zero iOS zoom/cancel) + Mouse fallback
   // =========================================================================
   const leftTouch = {
-    pointerId: null,
+    id: null,
     startX: 0,
     startY: 0,
     startTime: 0,
@@ -360,53 +397,45 @@
       sendActionUp("block");
       leftTouch.isBlocking = false;
     }
-    leftTouch.pointerId = null;
+    leftTouch.id = null;
     leftTouch.swiped = false;
     positionRing(ringLeft, padLeft, 0, 0, false);
     clearZoneVisual(padLeft, labelLeft);
   }
 
-  padLeft.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button")) return;
-    if (leftTouch.pointerId !== null) return;
-    e.preventDefault();
-    try { padLeft.setPointerCapture(e.pointerId); } catch (_) {}
-
-    leftTouch.pointerId = e.pointerId;
-    leftTouch.startX = e.clientX;
-    leftTouch.startY = e.clientY;
+  function startLeftInput(id, clientX, clientY) {
+    if (leftTouch.id !== null) return;
+    leftTouch.id = id;
+    leftTouch.startX = clientX;
+    leftTouch.startY = clientY;
     leftTouch.startTime = performance.now();
     leftTouch.swiped = false;
     leftTouch.isBlocking = false;
 
-    positionRing(ringLeft, padLeft, e.clientX, e.clientY, true, false);
+    positionRing(ringLeft, padLeft, clientX, clientY, true, false);
 
     if (prefs.instantParry) {
-      // Literal 0ms Parry: immediately hold Block on touch
       leftTouch.isBlocking = true;
       sendActionDown("block");
       flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
     } else {
-      // 26ms Smart Parry (~1.5 frames): fast Dex flicks trigger cleanly with ZERO accidental block frame
       leftTouch.blockDelayTimer = setTimeout(() => {
-        if (leftTouch.pointerId === e.pointerId && !leftTouch.swiped) {
+        if (leftTouch.id === id && !leftTouch.swiped) {
           leftTouch.isBlocking = true;
           sendActionDown("block");
           flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 0);
         }
       }, 26);
     }
-  });
+  }
 
-  padLeft.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== leftTouch.pointerId) return;
-    e.preventDefault();
-
-    positionRing(ringLeft, padLeft, e.clientX, e.clientY, true, false);
+  function moveLeftInput(id, clientX, clientY) {
+    if (id !== leftTouch.id) return;
+    positionRing(ringLeft, padLeft, clientX, clientY, true, false);
     if (leftTouch.swiped) return;
 
-    const dx = e.clientX - leftTouch.startX;
-    const dy = e.clientY - leftTouch.startY;
+    const dx = clientX - leftTouch.startX;
+    const dy = clientY - leftTouch.startY;
     const elapsed = performance.now() - leftTouch.startTime;
 
     // Swipe Left -> Dexterity / Dash Back (0.55 ratio supports natural thumb-arc swipes)
@@ -428,23 +457,21 @@
         fxLeft,
         leftTouch.startX - rect.left,
         leftTouch.startY - rect.top,
-        e.clientX - rect.left,
-        e.clientY - rect.top,
+        clientX - rect.left,
+        clientY - rect.top,
         "linear-gradient(90deg, rgba(45,212,191,0.2), #14b8a6)"
       );
       if (wasBlocking) {
-        // Tiny 10ms separation so BlueStacks cleanly separates block release from left-swipe
         setTimeout(() => sendActionTap("dex"), 10);
       } else {
         sendActionTap("dex");
       }
       flashZone(padLeft, labelLeft, "state-dex", ACTION_META.dex.label, 220);
     }
-  });
+  }
 
-  function onLeftEnd(e) {
-    if (e.pointerId !== leftTouch.pointerId) return;
-    e.preventDefault();
+  function endLeftInput(id) {
+    if (id !== leftTouch.id) return;
     if (leftTouch.blockDelayTimer) {
       clearTimeout(leftTouch.blockDelayTimer);
       leftTouch.blockDelayTimer = null;
@@ -453,19 +480,67 @@
       sendActionUp("block");
       leftTouch.isBlocking = false;
       clearZoneVisual(padLeft, labelLeft);
+    } else if (!leftTouch.swiped) {
+      // Quick tap on Left side (<26ms) still triggers a brief Block/Parry tap!
+      sendActionTap("block");
+      flashZone(padLeft, labelLeft, "state-block", ACTION_META.block.label, 140);
     }
-    leftTouch.pointerId = null;
+    leftTouch.id = null;
     positionRing(ringLeft, padLeft, 0, 0, false);
   }
 
-  padLeft.addEventListener("pointerup", onLeftEnd);
-  padLeft.addEventListener("pointercancel", onLeftEnd);
+  padLeft.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.target.closest("button")) return;
+      e.preventDefault();
+      lastTouchActivityAt = performance.now();
+      const t = e.changedTouches[0];
+      if (t) startLeftInput(t.identifier, t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+
+  padLeft.addEventListener(
+    "touchmove",
+    (e) => {
+      if (leftTouch.id === null) return;
+      e.preventDefault();
+      const t = findTouchById(e.changedTouches, leftTouch.id);
+      if (t) moveLeftInput(t.identifier, t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+
+  const onLeftTouchEnd = (e) => {
+    if (leftTouch.id === null) return;
+    const t = findTouchById(e.changedTouches, leftTouch.id);
+    if (t) {
+      e.preventDefault();
+      endLeftInput(t.identifier);
+    }
+  };
+  padLeft.addEventListener("touchend", onLeftTouchEnd, { passive: false });
+  padLeft.addEventListener("touchcancel", onLeftTouchEnd, { passive: false });
+
+  // Mouse fallback for desktop browser testing
+  padLeft.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button") || performance.now() - lastTouchActivityAt < 800) return;
+    e.preventDefault();
+    startLeftInput("mouse", e.clientX, e.clientY);
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (leftTouch.id === "mouse") moveLeftInput("mouse", e.clientX, e.clientY);
+  });
+  window.addEventListener("mouseup", () => {
+    if (leftTouch.id === "mouse") endLeftInput("mouse");
+  });
 
   // =========================================================================
   // RIGHT TOUCH ZONE: TAP=LIGHT (L), SWIPE RIGHT=MEDIUM/DASH (M), HOLD=HEAVY (H)
   // =========================================================================
   const rightTouch = {
-    pointerId: null,
+    id: null,
     startX: 0,
     startY: 0,
     isHeavy: false,
@@ -482,47 +557,41 @@
       sendActionUp("heavy");
       rightTouch.isHeavy = false;
     }
-    rightTouch.pointerId = null;
+    rightTouch.id = null;
     rightTouch.swiped = false;
     positionRing(ringRight, padRight, 0, 0, false);
     clearZoneVisual(padRight, labelRight);
   }
 
-  padRight.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button")) return;
-    if (rightTouch.pointerId !== null) return;
-    e.preventDefault();
-    try { padRight.setPointerCapture(e.pointerId); } catch (_) {}
-
-    rightTouch.pointerId = e.pointerId;
-    rightTouch.startX = e.clientX;
-    rightTouch.startY = e.clientY;
+  function startRightInput(id, clientX, clientY) {
+    if (rightTouch.id !== null) return;
+    rightTouch.id = id;
+    rightTouch.startX = clientX;
+    rightTouch.startY = clientY;
     rightTouch.swiped = false;
     rightTouch.isHeavy = false;
 
-    positionRing(ringRight, padRight, e.clientX, e.clientY, true, false);
+    positionRing(ringRight, padRight, clientX, clientY, true, false);
 
     rightTouch.heavyTimer = setTimeout(() => {
-      if (rightTouch.pointerId === e.pointerId && !rightTouch.swiped) {
+      if (rightTouch.id === id && !rightTouch.swiped) {
         rightTouch.isHeavy = true;
         sendActionDown("heavy");
         positionRing(ringRight, padRight, rightTouch.startX, rightTouch.startY, true, true);
         flashZone(padRight, labelRight, "state-heavy", ACTION_META.heavy.label, 0);
       }
     }, prefs.heavyMs);
-  });
+  }
 
-  padRight.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== rightTouch.pointerId) return;
-    e.preventDefault();
-
-    positionRing(ringRight, padRight, e.clientX, e.clientY, true, rightTouch.isHeavy);
+  function moveRightInput(id, clientX, clientY) {
+    if (id !== rightTouch.id) return;
+    positionRing(ringRight, padRight, clientX, clientY, true, rightTouch.isHeavy);
     if (rightTouch.swiped || rightTouch.isHeavy) return;
 
-    const dx = e.clientX - rightTouch.startX;
-    const dy = e.clientY - rightTouch.startY;
+    const dx = clientX - rightTouch.startX;
+    const dy = clientY - rightTouch.startY;
 
-    // Swipe Right -> Medium Attack / Dash Forward (0.55 ratio supports natural thumb-arc swipes)
+    // Swipe Right -> Medium Attack / Dash Forward
     if (dx >= prefs.swipeDist && Math.abs(dx) > Math.abs(dy) * 0.55) {
       rightTouch.swiped = true;
       if (rightTouch.heavyTimer) {
@@ -535,19 +604,17 @@
         fxRight,
         rightTouch.startX - rect.left,
         rightTouch.startY - rect.top,
-        e.clientX - rect.left,
-        e.clientY - rect.top,
+        clientX - rect.left,
+        clientY - rect.top,
         "linear-gradient(90deg, rgba(248,113,113,0.2), #ef4444)"
       );
       sendActionTap("medium");
       flashZone(padRight, labelRight, "state-medium", ACTION_META.medium.label, 220);
     }
-  });
+  }
 
-  function onRightEnd(e) {
-    if (e.pointerId !== rightTouch.pointerId) return;
-    e.preventDefault();
-
+  function endRightInput(id) {
+    if (id !== rightTouch.id) return;
     if (rightTouch.heavyTimer) {
       clearTimeout(rightTouch.heavyTimer);
       rightTouch.heavyTimer = null;
@@ -558,57 +625,133 @@
       rightTouch.isHeavy = false;
       clearZoneVisual(padRight, labelRight);
     } else if (!rightTouch.swiped) {
-      // Quick tap without swiping -> Light Attack!
       sendActionTap("light");
       flashZone(padRight, labelRight, "state-light", ACTION_META.light.label, 170);
     }
 
-    rightTouch.pointerId = null;
+    rightTouch.id = null;
     positionRing(ringRight, padRight, 0, 0, false);
   }
 
-  padRight.addEventListener("pointerup", onRightEnd);
-  padRight.addEventListener("pointercancel", onRightEnd);
+  padRight.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.target.closest("button")) return;
+      e.preventDefault();
+      lastTouchActivityAt = performance.now();
+      const t = e.changedTouches[0];
+      if (t) startRightInput(t.identifier, t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+
+  padRight.addEventListener(
+    "touchmove",
+    (e) => {
+      if (rightTouch.id === null) return;
+      e.preventDefault();
+      const t = findTouchById(e.changedTouches, rightTouch.id);
+      if (t) moveRightInput(t.identifier, t.clientX, t.clientY);
+    },
+    { passive: false }
+  );
+
+  const onRightTouchEnd = (e) => {
+    if (rightTouch.id === null) return;
+    const t = findTouchById(e.changedTouches, rightTouch.id);
+    if (t) {
+      e.preventDefault();
+      endRightInput(t.identifier);
+    }
+  };
+  padRight.addEventListener("touchend", onRightTouchEnd, { passive: false });
+  padRight.addEventListener("touchcancel", onRightTouchEnd, { passive: false });
+
+  // Mouse fallback for desktop browser testing
+  padRight.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button") || performance.now() - lastTouchActivityAt < 800) return;
+    e.preventDefault();
+    startRightInput("mouse", e.clientX, e.clientY);
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (rightTouch.id === "mouse") moveRightInput("mouse", e.clientX, e.clientY);
+  });
+  window.addEventListener("mouseup", () => {
+    if (rightTouch.id === "mouse") endRightInput("mouse");
+  });
 
   // =========================================================================
   // DEDICATED BUTTONS (Floating Touch FABs + Arcade Mode Keycaps)
   // =========================================================================
-  const activeButtonPointers = new Map();
+  const activeButtonTouches = new Map();
+  let activeMouseButton = null;
+
+  function pressActionButton(btn, action, mode) {
+    btn.classList.add("pressed");
+    if (mode === "hold") {
+      sendActionDown(action);
+    } else {
+      sendActionTap(action);
+    }
+  }
+
+  function releaseActionButton(btn, action, mode) {
+    btn.classList.remove("pressed");
+    if (mode === "hold") {
+      sendActionUp(action);
+    }
+  }
 
   function bindActionButton(btn) {
     const action = btn.dataset.action;
     const mode = btn.dataset.mode || "tap";
 
-    btn.addEventListener("pointerdown", (e) => {
+    btn.addEventListener(
+      "touchstart",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        lastTouchActivityAt = performance.now();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          activeButtonTouches.set(t.identifier, { btn, action, mode });
+        }
+        pressActionButton(btn, action, mode);
+      },
+      { passive: false }
+    );
+
+    const onBtnTouchEnd = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-
-      btn.classList.add("pressed");
-      activeButtonPointers.set(e.pointerId, { btn, action, mode });
-
-      if (mode === "hold") {
-        sendActionDown(action);
-      } else {
-        sendActionTap(action);
-      }
-    });
-
-    const onEnd = (e) => {
-      const rec = activeButtonPointers.get(e.pointerId);
-      if (!rec) return;
-      e.preventDefault();
-      e.stopPropagation();
-      activeButtonPointers.delete(e.pointerId);
-      rec.btn.classList.remove("pressed");
-      if (rec.mode === "hold") {
-        sendActionUp(rec.action);
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const rec = activeButtonTouches.get(t.identifier);
+        if (rec) {
+          activeButtonTouches.delete(t.identifier);
+          releaseActionButton(rec.btn, rec.action, rec.mode);
+        }
       }
     };
+    btn.addEventListener("touchend", onBtnTouchEnd, { passive: false });
+    btn.addEventListener("touchcancel", onBtnTouchEnd, { passive: false });
 
-    btn.addEventListener("pointerup", onEnd);
-    btn.addEventListener("pointercancel", onEnd);
+    // Mouse fallback for desktop browser testing
+    btn.addEventListener("mousedown", (e) => {
+      if (performance.now() - lastTouchActivityAt < 800) return;
+      e.preventDefault();
+      e.stopPropagation();
+      activeMouseButton = { btn, action, mode };
+      pressActionButton(btn, action, mode);
+    });
   }
+
+  window.addEventListener("mouseup", () => {
+    if (!activeMouseButton) return;
+    const rec = activeMouseButton;
+    activeMouseButton = null;
+    releaseActionButton(rec.btn, rec.action, rec.mode);
+  });
 
   document.querySelectorAll("button[data-action]").forEach(bindActionButton);
 

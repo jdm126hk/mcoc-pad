@@ -63,6 +63,16 @@ html, body {
   font-family: var(--font-sans);
   touch-action: none;
   overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+.deck-area,
+.deck-area button {
+  touch-action: none;
 }
 
 /* Main App Shell */
