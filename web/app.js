@@ -17,7 +17,7 @@
     swipeDist: 16,          // px (effortless instant Medium/Dex swipe detection)
     heavyMs: 180,           // ms stationary hold before Heavy Charge activates (never locks out normal swipes)
     tapMs: 34,              // ms pulse sent to BlueStacks
-    resumeBlockMs: 195,     // ms after Right-Zone Swipe before auto-resuming Block (after BlueStacks swipe finishes!)
+    resumeBlockMs: 250,     // ms after Right-Zone Swipe before auto-resuming Block (allows fast Double-Dex!)
     instantParry: true,     // 0ms Block on left touchstart for razor-sharp Parry timing
     fastAttack: false,      // Default OFF so Right-Zone swipes are 100% effortless and never blocked
     haptics: true,
@@ -82,7 +82,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v8");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v9");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -90,7 +90,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v8", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v9", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -714,12 +714,18 @@
     }
 
     // If Left thumb is STILL physically holding the Left Zone, automatically re-engage Block
-    // right after the Swipe finishes (supports Block -> Swipe Back -> immediate continuous Block!)
+    // right after the Swipe finishes — UNLESS Right thumb is starting a chained Double/Triple-Dex!
     if (resumeAfterMs > 0 && leftStillDown) {
       const heldId = leftTouch.id;
       leftTouch.resumeBlockTimer = setTimeout(() => {
         leftTouch.resumeBlockTimer = null;
-        if (leftTouch.id === heldId && !leftTouch.swiped && !leftTouch.isBlocking) {
+        const rightStartingNewGesture = rightTouch.id !== null && !rightTouch.swiped;
+        if (
+          leftTouch.id === heldId &&
+          !leftTouch.swiped &&
+          !leftTouch.isBlocking &&
+          !rightStartingNewGesture
+        ) {
           leftTouch.isBlocking = true;
           leftTouch.blockStartedAt = performance.now();
           sendWS({ t: "down", a: "block" });
@@ -756,6 +762,12 @@
   function startRightInput(id, clientX, clientY) {
     if (rightTouch.id !== null) return;
     const now = performance.now();
+    // If Block auto-resume timer is pending from Swipe #1, pause it immediately so fast Double/Triple-Dex
+    // is NEVER interrupted by an unwanted Block frame between Swipes!
+    if (leftTouch.resumeBlockTimer) {
+      clearTimeout(leftTouch.resumeBlockTimer);
+      leftTouch.resumeBlockTimer = null;
+    }
     // If previous ultra-fast Light tap is still in its 32ms min-hold window, release it cleanly right away
     if (rightTouch.minReleaseTimer) {
       clearTimeout(rightTouch.minReleaseTimer);

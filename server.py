@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Any, Optional
@@ -36,6 +37,7 @@ from keyboard_macos import (
     create_keyboard_backend,
 )
 
+APP_VERSION = "1.0.6"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 WEB_DIR = BASE_DIR / "web"
@@ -292,6 +294,7 @@ class MCOCPadServer:
     def get_server_info(self) -> dict[str, Any]:
         lan_ip = get_lan_ip()
         return {
+            "version": APP_VERSION,
             "ip": lan_ip,
             "port": self.port,
             "url": f"http://{lan_ip}:{self.port}",
@@ -600,11 +603,15 @@ class MCOCPadServer:
         try:
             server = await asyncio.start_server(self.handle_client, self.host, self.port)
         except OSError:
-            # Server is likely already running on this port — just open the pairing page cleanly
-            logger.info("Port %d already in use; opening existing pairing page.", self.port)
-            if open_pair_page or IS_FROZEN:
-                self._open_browser(pair_url)
-            return
+            # Check if an older version is occupying this port; if so, gracefully stop it and take over
+            replaced = await self._try_replace_older_instance()
+            if replaced:
+                server = await asyncio.start_server(self.handle_client, self.host, self.port)
+            else:
+                logger.info("Same version already running on port %d; opening pairing page.", self.port)
+                if open_pair_page or IS_FROZEN:
+                    self._open_browser(pair_url)
+                return
 
         info = self.get_server_info()
         lan_url = info["url"]
@@ -652,6 +659,27 @@ class MCOCPadServer:
 
         self.keyboard.release_all()
         logger.info("Server stopped cleanly.")
+
+    async def _try_replace_older_instance(self) -> bool:
+        def _probe_and_shutdown() -> bool:
+            base = f"http://127.0.0.1:{self.port}"
+            try:
+                with urllib.request.urlopen(f"{base}/api/info", timeout=1.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                if data.get("version") == APP_VERSION:
+                    return False
+                req = urllib.request.Request(f"{base}/api/shutdown", method="POST", data=b"")
+                with urllib.request.urlopen(req, timeout=1.0):
+                    pass
+                return True
+            except Exception:
+                return False
+
+        stopped = await asyncio.to_thread(_probe_and_shutdown)
+        if not stopped:
+            return False
+        await asyncio.sleep(0.35)
+        return True
 
     @staticmethod
     def _open_browser(url: str) -> None:
