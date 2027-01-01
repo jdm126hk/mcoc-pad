@@ -519,8 +519,8 @@ class MCOCPadServer:
         rel_key = self.keymap.get(rel_action) if isinstance(rel_action, str) else None
         if rel_key and rel_key != key:
             self.keyboard.key_up(rel_key, action=rel_action)
-            # Minimal 3ms local separation (zero extra Wi-Fi hop) so BlueStacks registers release cleanly
-            await asyncio.sleep(0.003)
+            # 18ms (~1 full frame at 60fps) so BlueStacks cleanly finishes releasing Block before starting Swipe
+            await asyncio.sleep(0.018)
 
         if msg_type == "down":
             self.keyboard.key_down(key, action=action)

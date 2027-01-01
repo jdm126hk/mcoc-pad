@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
   <div class="app-shell">
@@ -33,7 +33,7 @@
       </div>
 
       <div id="combo-ticker" class="combo-ticker" aria-label="即時招式紀錄">
-        <span class="combo-placeholder">MCOC PAD · 準備戰鬥</span>
+        <span class="combo-placeholder">MCOC PAD v1.0.5 · 準備戰鬥</span>
       </div>
 
       <div class="top-right">
@@ -294,6 +294,17 @@
 
             <div class="setting-row">
               <div class="setting-info">
+                <span class="setting-label">退後自動重舉格擋時間</span>
+                <span class="setting-desc">左手長按格擋＋右手退後完，等幾多 ms 自動舉返起格擋（預設 195ms，須等 BlueStacks 掃完）</span>
+              </div>
+              <div class="setting-control">
+                <input id="opt-resume-block-ms" type="range" min="110" max="320" step="10" value="195" />
+                <span id="val-resume-block-ms" class="range-value">195 ms</span>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
                 <span class="setting-label">0ms 極速招架（預設開啟，Parry 最快）</span>
                 <span class="setting-desc">左區一掂第 0 毫秒即刻格擋搶 Parry；關閉則改用 26ms 防誤擋模式</span>
               </div>
@@ -361,6 +372,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@
     swipeDist: 16,          // px (effortless instant Medium/Dex swipe detection)
     heavyMs: 180,           // ms stationary hold before Heavy Charge activates (never locks out normal swipes)
     tapMs: 34,              // ms pulse sent to BlueStacks
+    resumeBlockMs: 195,     // ms after Right-Zone Swipe before auto-resuming Block (after BlueStacks swipe finishes!)
     instantParry: true,     // 0ms Block on left touchstart for razor-sharp Parry timing
     fastAttack: false,      // Default OFF so Right-Zone swipes are 100% effortless and never blocked
     haptics: true,
@@ -81,7 +82,7 @@
   // Preferences persistence
   function loadPrefs() {
     try {
-      const raw = localStorage.getItem("mcoc_pad_prefs_v7");
+      const raw = localStorage.getItem("mcoc_pad_prefs_v8");
       if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
     } catch (_) {}
     return { ...DEFAULT_PREFS };
@@ -89,7 +90,7 @@
 
   function savePrefs() {
     try {
-      localStorage.setItem("mcoc_pad_prefs_v7", JSON.stringify(prefs));
+      localStorage.setItem("mcoc_pad_prefs_v8", JSON.stringify(prefs));
     } catch (_) {}
   }
 
@@ -852,8 +853,8 @@
         rightTouch.isHoldingRight = false;
       }
 
-      // Single atomic packet: release Block -> 3ms -> fire Dex/Medium -> auto-resume Block if Left thumb stays down!
-      const resumeDelay = isLeftSwipe ? 85 : 115;
+      // Single atomic packet: release Block -> 18ms -> fire Dex/Medium -> auto-resume Block after BlueStacks swipe finishes!
+      const resumeDelay = isLeftSwipe ? prefs.resumeBlockMs : prefs.resumeBlockMs + 40;
       sendActionTap(action, consumeHeldBlockFlag(resumeDelay));
 
       const rect = padRight.getBoundingClientRect();
@@ -1118,6 +1119,8 @@
   const valHeavyMs = document.getElementById("val-heavy-ms");
   const optTapMs = document.getElementById("opt-tap-ms");
   const valTapMs = document.getElementById("val-tap-ms");
+  const optResumeBlockMs = document.getElementById("opt-resume-block-ms");
+  const valResumeBlockMs = document.getElementById("val-resume-block-ms");
   const optInstantParry = document.getElementById("opt-instant-parry");
   const optFastAttack = document.getElementById("opt-fast-attack");
   const optHaptics = document.getElementById("opt-haptics");
@@ -1132,6 +1135,10 @@
     valHeavyMs.textContent = `${prefs.heavyMs} ms`;
     optTapMs.value = String(prefs.tapMs);
     valTapMs.textContent = `${prefs.tapMs} ms`;
+    if (optResumeBlockMs) {
+      optResumeBlockMs.value = String(prefs.resumeBlockMs);
+      valResumeBlockMs.textContent = `${prefs.resumeBlockMs} ms`;
+    }
     optInstantParry.setAttribute("aria-checked", String(prefs.instantParry));
     if (optFastAttack) optFastAttack.setAttribute("aria-checked", String(prefs.fastAttack));
     optHaptics.setAttribute("aria-checked", String(prefs.haptics));
@@ -1155,6 +1162,14 @@
     valTapMs.textContent = `${prefs.tapMs} ms`;
     savePrefs();
   });
+
+  if (optResumeBlockMs) {
+    optResumeBlockMs.addEventListener("input", () => {
+      prefs.resumeBlockMs = Number(optResumeBlockMs.value);
+      valResumeBlockMs.textContent = `${prefs.resumeBlockMs} ms`;
+      savePrefs();
+    });
+  }
 
   function wireToggle(el, key) {
     if (!el) return;
