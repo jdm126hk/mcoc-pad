@@ -12,7 +12,13 @@ import unittest
 from pathlib import Path
 
 from keyboard_macos import DEFAULT_KEYMAP, BaseKeyboardBackend
-from server import KEYMAP_PATH, MCOCPadServer, WS_MAGIC_GUID
+from server import (
+    KEYMAP_PATH,
+    MCOCPadServer,
+    WS_MAGIC_GUID,
+    _parse_macos_interfaces,
+    _parse_windows_interfaces,
+)
 
 
 class RecordingKeyboardBackend(BaseKeyboardBackend):
@@ -196,6 +202,95 @@ class TestMCOCPadServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.recorder.raw_events[-1], ("k", False))
 
         await monitor.close()
+
+
+class TestNetworkInterfaceDetection(unittest.TestCase):
+    def test_macos_iphone_usb_and_wifi(self) -> None:
+        hw_ports = """
+Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: aa:bb:cc:dd:ee:00
+
+Hardware Port: USB 10/100/1000 LAN
+Device: en5
+Ethernet Address: aa:bb:cc:dd:ee:05
+
+Hardware Port: iPhone USB
+Device: en7
+Ethernet Address: aa:bb:cc:dd:ee:07
+"""
+        ifconfig = """
+lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.1.50 netmask 0xffffff00 broadcast 192.168.1.255
+en5: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.1.60 netmask 0xffffff00 broadcast 192.168.1.255
+en7: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 172.20.10.2 netmask 0xfffffff0 broadcast 172.20.10.15
+utun0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380
+\tinet 10.0.0.5 --> 10.0.0.5 netmask 0xffffffff
+"""
+        items = _parse_macos_interfaces(hw_ports, ifconfig)
+        by_dev = {i["device"]: i for i in items}
+        self.assertEqual(by_dev["en0"]["kind"], "wifi")
+        self.assertEqual(by_dev["en5"]["kind"], "lan")
+        self.assertEqual(by_dev["en7"]["kind"], "usb")
+        self.assertEqual(by_dev["en7"]["ip"], "172.20.10.2")
+        self.assertEqual(by_dev["en7"]["label"], "iPhone USB")
+        self.assertNotIn("utun0", by_dev)
+
+        srv = MCOCPadServer(host="127.0.0.1", port=8765, dry_run=True)
+        info = srv.get_server_info(interfaces=items)
+        self.assertEqual(info["url"], "http://192.168.1.50:8765")
+        self.assertEqual(info["usb_url"], "http://172.20.10.2:8765")
+        self.assertEqual(info["usb_label"], "iPhone USB")
+
+    def test_macos_internet_sharing_bridge(self) -> None:
+        hw_ports = """
+Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: aa:bb:cc:dd:ee:00
+
+Hardware Port: iPhone USB
+Device: en7
+Ethernet Address: aa:bb:cc:dd:ee:07
+"""
+        ifconfig = """
+en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+\tinet 192.168.1.50 netmask 0xffffff00
+en7: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+\tinet 169.254.12.34 netmask 0xffff0000
+bridge100: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+\tinet 192.168.2.1 netmask 0xffffff00
+\tmember: en7 flags=3<LEARNING,DISCOVER>
+"""
+        items = _parse_macos_interfaces(hw_ports, ifconfig)
+        by_dev = {i["device"]: i for i in items}
+        self.assertNotIn("en7", by_dev)  # link-local 169.254.* ignored
+        self.assertEqual(by_dev["bridge100"]["kind"], "usb")
+        self.assertEqual(by_dev["bridge100"]["ip"], "192.168.2.1")
+
+    def test_windows_zh_and_en_ipconfig(self) -> None:
+        ipconfig_out = """
+無線區域網路介面卡 Wi-Fi:
+   描述 . . . . . . . . . . . . . . . : Intel(R) Wi-Fi 6 AX201 160MHz
+   IPv4 位址 . . . . . . . . . . . . : 192.168.50.10(偏好選項)
+
+乙太網路卡 乙太網路 3:
+   描述 . . . . . . . . . . . . . . . : Apple Mobile Device Ethernet
+   IPv4 位址 . . . . . . . . . . . . : 172.20.10.3(偏好選項)
+
+Ethernet adapter vEthernet (WSL):
+   Description . . . . . . . . . . . : Hyper-V Virtual Ethernet Adapter
+   IPv4 Address. . . . . . . . . . . : 172.25.0.1(Preferred)
+"""
+        items = _parse_windows_interfaces(ipconfig_out)
+        self.assertEqual(len(items), 2)
+        kinds = {i["kind"]: i for i in items}
+        self.assertEqual(kinds["wifi"]["ip"], "192.168.50.10")
+        self.assertEqual(kinds["usb"]["ip"], "172.20.10.3")
+        self.assertEqual(kinds["usb"]["label"], "iPhone USB")
 
 
 if __name__ == "__main__":

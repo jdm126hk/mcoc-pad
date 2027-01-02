@@ -127,16 +127,116 @@
       letter-spacing: 0.01em;
     }
 
+    .conn-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 11px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+
+    .conn-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .conn-tab.active {
+      background: #232b3a;
+      color: var(--text);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+
+    .conn-tab.usb-ready.active {
+      background: rgba(34, 197, 94, 0.18);
+      color: #86efac;
+      box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.4);
+    }
+
+    .tab-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #475569;
+    }
+    .tab-dot.ready { background: var(--ok); }
+
+    .conn-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    .conn-pill.usb-ok {
+      background: rgba(34, 197, 94, 0.1);
+      border-color: rgba(34, 197, 94, 0.3);
+      color: #bbf7d0;
+    }
+
+    .btn-rescan {
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: #1f2633;
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .btn-rescan:hover { background: #2b3446; }
+
     .qr-box {
       width: 240px;
       height: 240px;
-      margin: 10px auto 14px;
+      margin: 8px auto 14px;
       padding: 10px;
       background: #ffffff;
       border-radius: 14px;
       display: flex;
       align-items: center;
       justify-content: center;
+    }
+
+    .qr-box.usb-empty {
+      background: var(--card-inner);
+      border: 1px dashed rgba(255, 255, 255, 0.16);
+      padding: 16px;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .qr-box.usb-empty strong {
+      color: var(--text);
+      font-size: 13px;
     }
 
     .qr-box svg {
@@ -158,6 +258,8 @@
       color: #93c5fd;
       word-break: break-all;
     }
+
+    .url-box.hidden { display: none; }
 
     .btn-copy {
       flex-shrink: 0;
@@ -359,12 +461,26 @@
       <!-- Left: QR Code Pairing Card -->
       <section class="card">
         <h2>1. 手機掃描 QR Code 連線</h2>
+
+        <div class="conn-tabs" role="tablist" aria-label="連線方式">
+          <button id="tab-wifi" class="conn-tab active" type="button" role="tab" aria-selected="true">Wi-Fi 連線</button>
+          <button id="tab-usb" class="conn-tab" type="button" role="tab" aria-selected="false">
+            <span id="usb-tab-dot" class="tab-dot"></span>
+            <span>USB 直連</span>
+          </button>
+        </div>
+
+        <div id="conn-pill" class="conn-pill">
+          <span id="conn-pill-text">使用屋企 Wi-Fi 連線</span>
+          <button id="btn-rescan" class="btn-rescan" type="button">重新掃描</button>
+        </div>
+
         <div id="qr-box" class="qr-box">載入中...</div>
-        <div class="url-box">
+        <div id="url-box" class="url-box">
           <span id="lan-url">http://...</span>
           <button id="btn-copy" class="btn-copy" type="button">複製</button>
         </div>
-        <p class="hint-text">
+        <p id="hint-text" class="hint-text">
           確保手機同電腦連住<strong>同一個 Wi-Fi</strong>。<br />
           iPhone 用 Safari 開啟後撳 <strong>分享 → 加入主畫面</strong>，之後就可以全螢幕橫向當獨立 App 使用！
         </p>
@@ -417,7 +533,15 @@
       };
 
       const qrBox = document.getElementById("qr-box");
+      const urlBox = document.getElementById("url-box");
       const lanUrlEl = document.getElementById("lan-url");
+      const hintText = document.getElementById("hint-text");
+      const tabWifi = document.getElementById("tab-wifi");
+      const tabUsb = document.getElementById("tab-usb");
+      const usbTabDot = document.getElementById("usb-tab-dot");
+      const connPill = document.getElementById("conn-pill");
+      const connPillText = document.getElementById("conn-pill-text");
+      const btnRescan = document.getElementById("btn-rescan");
       const btnCopy = document.getElementById("btn-copy");
       const btnQuit = document.getElementById("btn-quit");
       const dotConn = document.getElementById("dot-conn");
@@ -430,6 +554,13 @@
 
       let keymap = {};
       let serverPlatform = "";
+      let activeTab = "wifi";
+      let userPickedTab = false;
+      let latestInfo = null;
+      let activeUrl = "";
+      let lastRenderedUrl = "";
+      let connectedControllers = 0;
+      let usbPollTimer = null;
       const tileTimers = {};
 
       if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
@@ -461,7 +592,141 @@
         });
       }
 
+      function renderConnectionView() {
+        if (!latestInfo) return;
+        const hasUsb = Boolean(latestInfo.usb_url);
+        const usbLabel = latestInfo.usb_label || "USB";
+
+        tabWifi.classList.toggle("active", activeTab === "wifi");
+        tabWifi.setAttribute("aria-selected", String(activeTab === "wifi"));
+        tabUsb.classList.toggle("active", activeTab === "usb");
+        tabUsb.setAttribute("aria-selected", String(activeTab === "usb"));
+        tabUsb.classList.toggle("usb-ready", hasUsb);
+        usbTabDot.classList.toggle("ready", hasUsb);
+
+        if (activeTab === "usb") {
+          if (hasUsb) {
+            connPill.classList.add("usb-ok");
+            connPillText.textContent = `已偵測 ${usbLabel}（1–3ms 超低延遲）`;
+            activeUrl = latestInfo.usb_url;
+            urlBox.classList.remove("hidden");
+            lanUrlEl.textContent = activeUrl;
+            qrBox.classList.remove("usb-empty");
+            if (lastRenderedUrl !== activeUrl) {
+              try {
+                qrBox.innerHTML = window.MCOCQR.renderSVG(activeUrl);
+              } catch (_) {
+                qrBox.textContent = activeUrl;
+              }
+              lastRenderedUrl = activeUrl;
+            }
+            hintText.innerHTML =
+              "已自動偵測到 <strong>USB 直連網址</strong>！用手機掃上方 QR Code 即享 <strong>1–3ms</strong> 極速低延遲。<br />" +
+              "MacBook 想確保唔食手機數據：系統設定 → 網絡 → 服務順序，將 <strong>Wi-Fi 放喺 iPhone USB 上面</strong>。";
+          } else {
+            connPill.classList.remove("usb-ok");
+            connPillText.textContent = "未偵測到 USB 網路（等待插線）";
+            activeUrl = "";
+            lastRenderedUrl = "";
+            urlBox.classList.add("hidden");
+            qrBox.classList.add("usb-empty");
+            qrBox.innerHTML =
+              "<strong>點樣開啟 USB 直連（1–3ms）：</strong>" +
+              "<div>1. 用 USB 線將手機插落電腦（按信任此電腦）</div>" +
+              "<div>2. <strong>iPhone</strong>：設定 → 個人熱點 → 開啟「允許其他人加入」（揀僅透過 USB）<br /><strong>Android</strong>：設定 → 網絡共享 → 開啟「USB 網路共享」</div>" +
+              "<div>3. 插好會自動出現 USB 專用 QR Code，或按上方「重新掃描」</div>";
+            hintText.innerHTML =
+              "未插線時可先切換左邊 <strong>Wi-Fi 連線</strong> 使用；插好 USB 線即刻自動切換，零延遲影響！";
+          }
+        } else {
+          activeUrl = latestInfo.url;
+          urlBox.classList.remove("hidden");
+          lanUrlEl.textContent = activeUrl;
+          qrBox.classList.remove("usb-empty");
+          if (lastRenderedUrl !== activeUrl) {
+            try {
+              qrBox.innerHTML = window.MCOCQR.renderSVG(activeUrl);
+            } catch (_) {
+              qrBox.textContent = activeUrl;
+            }
+            lastRenderedUrl = activeUrl;
+          }
+          if (hasUsb) {
+            connPill.classList.add("usb-ok");
+            connPillText.textContent = `偵測到 ${usbLabel}，可切換「USB 直連」`;
+          } else {
+            connPill.classList.remove("usb-ok");
+            connPillText.textContent = "使用屋企 Wi-Fi 連線";
+          }
+          hintText.innerHTML =
+            "確保手機同電腦連住<strong>同一個 Wi-Fi</strong>。<br />" +
+            "iPhone 用 Safari 開啟後撳 <strong>分享 → 加入主畫面</strong>，之後就可以全螢幕橫向當獨立 App 使用！";
+        }
+      }
+
+      function syncIdleUsbPolling() {
+        // Only auto-scan for newly plugged USB cables while no phone is connected (0 impact during gameplay)
+        if (connectedControllers === 0 && !usbPollTimer) {
+          usbPollTimer = setInterval(() => {
+            if (connectedControllers === 0 && !document.hidden) {
+              refreshInfo(false);
+            }
+          }, 3000);
+        } else if (connectedControllers > 0 && usbPollTimer) {
+          clearInterval(usbPollTimer);
+          usbPollTimer = null;
+        }
+      }
+
+      async function refreshInfo(isManual) {
+        if (isManual) {
+          btnRescan.disabled = true;
+          btnRescan.textContent = "掃描中...";
+        }
+        try {
+          const prevHadUsb = Boolean(latestInfo && latestInfo.usb_url);
+          const res = await fetch("/api/info", { cache: "no-store" });
+          const info = await res.json();
+          latestInfo = info;
+          serverPlatform = info.platform || "";
+
+          // Auto-switch to USB tab if USB was just connected (and user didn't explicitly stay on Wi-Fi)
+          if (info.usb_url && !prevHadUsb && !userPickedTab) {
+            activeTab = "usb";
+          }
+          renderConnectionView();
+        } catch (_) {
+        } finally {
+          if (isManual) {
+            btnRescan.disabled = false;
+            btnRescan.textContent = "重新掃描";
+          }
+        }
+      }
+
+      tabWifi.addEventListener("click", () => {
+        activeTab = "wifi";
+        userPickedTab = true;
+        renderConnectionView();
+      });
+
+      tabUsb.addEventListener("click", () => {
+        activeTab = "usb";
+        userPickedTab = true;
+        renderConnectionView();
+        if (!latestInfo || !latestInfo.usb_url) {
+          refreshInfo(true);
+        }
+      });
+
+      btnRescan.addEventListener("click", () => {
+        refreshInfo(true);
+      });
+
       function updateStatus(controllers, trusted, backend) {
+        connectedControllers = controllers;
+        syncIdleUsbPolling();
+
         if (controllers > 0) {
           dotConn.className = "dot ok";
           txtConn.textContent = `已連線 ${controllers} 部手機`;
@@ -506,23 +771,22 @@
       }
 
       async function init() {
-        const res = await fetch("/api/info");
+        const res = await fetch("/api/info", { cache: "no-store" });
         const info = await res.json();
+        latestInfo = info;
         serverPlatform = info.platform || "";
         keymap = info.keymap || {};
+        if (info.usb_url) {
+          activeTab = "usb";
+        }
         renderMonitor();
+        renderConnectionView();
         updateStatus(info.controllers || 0, info.accessibility_trusted, info.backend);
 
-        lanUrlEl.textContent = info.url;
-        try {
-          qrBox.innerHTML = window.MCOCQR.renderSVG(info.url);
-        } catch (err) {
-          qrBox.textContent = info.url;
-        }
-
         btnCopy.addEventListener("click", async () => {
+          if (!activeUrl) return;
           try {
-            await navigator.clipboard.writeText(info.url);
+            await navigator.clipboard.writeText(activeUrl);
             btnCopy.textContent = "已複製";
             setTimeout(() => (btnCopy.textContent = "複製"), 1400);
           } catch (_) {}

@@ -18,6 +18,7 @@ import logging
 import mimetypes
 import os
 import platform
+import re
 import signal
 import socket
 import struct
@@ -37,7 +38,7 @@ from keyboard_macos import (
     create_keyboard_backend,
 )
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 WEB_DIR = BASE_DIR / "web"
@@ -93,6 +94,292 @@ def get_lan_ip() -> str:
         finally:
             sock.close()
     return "127.0.0.1"
+
+
+_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_USB_PHONE_HINTS = (
+    "iphone",
+    "ipad",
+    "apple mobile device",
+    "remote ndis",
+    "rndis",
+    "android",
+    "tether",
+)
+_USB_ETHERNET_EXCLUDE = (
+    "10/100",
+    "gigabit",
+    "realtek",
+    "asix",
+    "ax88",
+    "dock",
+    "thunderbolt",
+)
+_WIFI_HINTS = ("wi-fi", "wifi", "wireless", "wlan", "802.11", "airport")
+_WIN_VIRTUAL_EXCLUDE = (
+    "vethernet",
+    "wsl",
+    "virtualbox",
+    "vmware",
+    "hyper-v",
+    "loopback",
+    "zerotier",
+    "tailscale",
+    "wireguard",
+    "tap-windows",
+    "bluetooth",
+)
+
+
+def _is_valid_ipv4(ip: str) -> bool:
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return False
+    if any(n < 0 or n > 255 for n in nums):
+        return False
+    if nums[0] in (0, 127, 255):
+        return False
+    if nums[0] == 169 and nums[1] == 254:
+        return False
+    return True
+
+
+def _classify_interface(device: str, label: str, ip: str) -> str:
+    combined = f"{device} {label}".lower()
+    if ip.startswith("172.20.10.") or ip.startswith("192.168.42."):
+        return "usb"
+    if any(hint in combined for hint in _USB_PHONE_HINTS):
+        return "usb"
+    if "usb" in combined and not any(ex in combined for ex in _USB_ETHERNET_EXCLUDE):
+        return "usb"
+    if any(hint in combined for hint in _WIFI_HINTS):
+        return "wifi"
+    return "lan"
+
+
+def _parse_macos_interfaces(
+    hardware_ports_out: str, ifconfig_out: str
+) -> list[dict[str, str]]:
+    hw_ports: dict[str, str] = {}
+    current_port = ""
+    for raw_line in hardware_ports_out.splitlines():
+        line = raw_line.strip()
+        if line.startswith("Hardware Port:"):
+            current_port = line.split(":", 1)[1].strip()
+        elif line.startswith("Device:") and current_port:
+            dev = line.split(":", 1)[1].strip()
+            if dev:
+                hw_ports[dev] = current_port
+
+    usb_devices = {
+        dev
+        for dev, port_name in hw_ports.items()
+        if _classify_interface(dev, port_name, "0.0.0.0") == "usb"
+    }
+
+    skip_prefixes = (
+        "lo",
+        "utun",
+        "awdl",
+        "llw",
+        "gif",
+        "stf",
+        "anpi",
+        "ap",
+        "vmnet",
+        "vmenet",
+        "docker",
+    )
+
+    blocks: list[tuple[str, list[str]]] = []
+    cur_dev = ""
+    cur_lines: list[str] = []
+    for line in ifconfig_out.splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            if cur_dev:
+                blocks.append((cur_dev, cur_lines))
+            cur_dev = line.split(":", 1)[0].strip()
+            cur_lines = [line]
+        elif cur_dev:
+            cur_lines.append(line)
+    if cur_dev:
+        blocks.append((cur_dev, cur_lines))
+
+    results: list[dict[str, str]] = []
+    seen_ips: set[str] = set()
+
+    for dev, lines in blocks:
+        if any(dev.startswith(prefix) for prefix in skip_prefixes):
+            continue
+
+        ips: list[str] = []
+        members: list[str] = []
+        for line in lines[1:]:
+            stripped = line.strip()
+            if stripped.startswith("inet "):
+                parts = stripped.split()
+                if len(parts) >= 2 and _is_valid_ipv4(parts[1]):
+                    ips.append(parts[1])
+            elif stripped.startswith("member:"):
+                parts = stripped.split()
+                if len(parts) >= 2:
+                    members.append(parts[1])
+
+        if not ips:
+            continue
+
+        for ip in ips:
+            if ip in seen_ips:
+                continue
+
+            if dev.startswith("bridge"):
+                is_usb_bridge = any(m in usb_devices for m in members) or (
+                    dev == "bridge100" and ip.startswith("192.168.2.")
+                )
+                if not is_usb_bridge:
+                    continue
+                kind = "usb"
+                label = "USB 網路共享"
+            else:
+                label = hw_ports.get(dev, dev)
+                kind = _classify_interface(dev, label, ip)
+                if kind == "usb" and label == dev:
+                    label = "iPhone USB" if ip.startswith("172.20.10.") else "USB 連線"
+
+            seen_ips.add(ip)
+            results.append({"kind": kind, "label": label, "device": dev, "ip": ip})
+
+    return results
+
+
+def _parse_windows_interfaces(ipconfig_out: str) -> list[dict[str, str]]:
+    sections: list[tuple[str, list[str]]] = []
+    cur_header = ""
+    cur_lines: list[str] = []
+    for raw_line in ipconfig_out.splitlines():
+        line = raw_line.rstrip()
+        if line and not line[0].isspace() and line.endswith(":"):
+            if cur_header:
+                sections.append((cur_header, cur_lines))
+            cur_header = line[:-1].strip()
+            cur_lines = []
+        elif cur_header and line.strip():
+            cur_lines.append(line.strip())
+    if cur_header:
+        sections.append((cur_header, cur_lines))
+
+    results: list[dict[str, str]] = []
+    seen_ips: set[str] = set()
+
+    for header, lines in sections:
+        desc_text = header
+        ips: list[str] = []
+        for line in lines:
+            lower = line.lower()
+            if "ipv4" in lower:
+                match = _IPV4_RE.search(line)
+                if match and _is_valid_ipv4(match.group(1)):
+                    ips.append(match.group(1))
+            elif ":" in line:
+                key_part, val_part = line.split(":", 1)
+                key_l = key_part.lower()
+                if "description" in key_l or "描述" in key_part:
+                    desc_text = f"{header} {val_part.strip()}"
+
+        if not ips:
+            continue
+
+        desc_lower = desc_text.lower()
+        for ip in ips:
+            if ip in seen_ips:
+                continue
+            is_known_usb_ip = ip.startswith("172.20.10.") or ip.startswith("192.168.42.")
+            if not is_known_usb_ip and any(v in desc_lower for v in _WIN_VIRTUAL_EXCLUDE):
+                continue
+
+            kind = _classify_interface(header, desc_text, ip)
+            if kind == "usb":
+                if "apple" in desc_lower or "iphone" in desc_lower or ip.startswith("172.20.10."):
+                    label = "iPhone USB"
+                elif "rndis" in desc_lower or "android" in desc_lower or ip.startswith("192.168.42."):
+                    label = "Android USB"
+                else:
+                    label = "USB 連線"
+            elif kind == "wifi":
+                label = "Wi-Fi"
+            else:
+                label = header
+
+            seen_ips.add(ip)
+            results.append({"kind": kind, "label": label, "device": header, "ip": ip})
+
+    return results
+
+
+def detect_network_interfaces() -> list[dict[str, str]]:
+    """Discover active USB tethering, Wi-Fi, and LAN IPv4 interfaces (zero dependencies)."""
+    try:
+        if sys.platform == "darwin":
+            hw_res = subprocess.run(
+                ["networksetup", "-listallhardwareports"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1.5,
+            )
+            if_res = subprocess.run(
+                ["ifconfig"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=1.5,
+            )
+            return _parse_macos_interfaces(hw_res.stdout, if_res.stdout)
+
+        if sys.platform == "win32":
+            kwargs: dict[str, Any] = {
+                "capture_output": True,
+                "text": True,
+                "errors": "replace",
+                "timeout": 1.5,
+            }
+            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if no_window:
+                kwargs["creationflags"] = no_window
+            res = subprocess.run(["ipconfig", "/all"], **kwargs)
+            return _parse_windows_interfaces(res.stdout)
+
+        # Linux / other POSIX fallback
+        res = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=1.5,
+        )
+        items: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            dev = parts[1]
+            ip = parts[3].split("/", 1)[0]
+            if not _is_valid_ipv4(ip) or ip in seen:
+                continue
+            if dev.startswith(("lo", "docker", "br-", "veth", "virbr")):
+                continue
+            seen.add(ip)
+            kind = _classify_interface(dev, dev, ip)
+            label = "USB 連線" if kind == "usb" else ("Wi-Fi" if kind == "wifi" else dev)
+            items.append({"kind": kind, "label": label, "device": dev, "ip": ip})
+        return items
+    except Exception:
+        return []
 
 
 def load_keymap() -> dict[str, str]:
@@ -291,13 +578,34 @@ class MCOCPadServer:
         for ws in dead:
             clients.discard(ws)
 
-    def get_server_info(self) -> dict[str, Any]:
-        lan_ip = get_lan_ip()
+    def get_server_info(
+        self, interfaces: Optional[list[dict[str, str]]] = None
+    ) -> dict[str, Any]:
+        if interfaces is None:
+            interfaces = detect_network_interfaces()
+
+        enriched: list[dict[str, str]] = [
+            {**item, "url": f"http://{item['ip']}:{self.port}"}
+            for item in interfaces
+        ]
+        usb_if = next((i for i in enriched if i["kind"] == "usb"), None)
+        wifi_if = next((i for i in enriched if i["kind"] == "wifi"), None)
+        lan_if = wifi_if or next((i for i in enriched if i["kind"] != "usb"), None)
+
+        primary_ip = get_lan_ip()
+        lan_ip = lan_if["ip"] if lan_if else primary_ip
+        if lan_ip == "127.0.0.1" and usb_if:
+            lan_ip = usb_if["ip"]
+
         return {
             "version": APP_VERSION,
             "ip": lan_ip,
             "port": self.port,
             "url": f"http://{lan_ip}:{self.port}",
+            "usb_ip": usb_if["ip"] if usb_if else None,
+            "usb_url": usb_if["url"] if usb_if else None,
+            "usb_label": usb_if["label"] if usb_if else None,
+            "interfaces": enriched,
             "pair_url": f"http://localhost:{self.port}/pair",
             "platform": platform.system(),
             "backend": self.keyboard.backend_name,
@@ -387,7 +695,9 @@ class MCOCPadServer:
             return
 
         if path == "/api/info":
-            body = json.dumps(self.get_server_info(), ensure_ascii=False).encode("utf-8")
+            interfaces = await asyncio.to_thread(detect_network_interfaces)
+            info = self.get_server_info(interfaces=interfaces)
+            body = json.dumps(info, ensure_ascii=False).encode("utf-8")
             await self._send_http_response(
                 writer, 200, "OK", "application/json; charset=utf-8", body
             )
@@ -617,9 +927,11 @@ class MCOCPadServer:
         lan_url = info["url"]
 
         print("\n" + "=" * 62)
-        print("  MCOC PAD — Marvel Contest of Champions 手機手掣伺服器")
+        print(f"  MCOC PAD v{APP_VERSION} — Marvel Contest of Champions 手機手掣伺服器")
         print("=" * 62)
-        print(f"  手機連線網址 (同一個 Wi-Fi) :  {lan_url}")
+        print(f"  手機連線網址 (Wi-Fi)        :  {lan_url}")
+        if info.get("usb_url"):
+            print(f"  手機連線網址 (USB 直連)     :  {info['usb_url']} ({info.get('usb_label') or 'USB'})")
         print(f"  電腦配對 / QR Code 頁面    :  {pair_url}")
         print(f"  系統 / 鍵盤引擎            :  {info['platform']} / {info['backend']}")
 
